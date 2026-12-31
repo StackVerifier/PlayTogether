@@ -1,5 +1,15 @@
-import { ArrowRight, ChevronRight, Flame, Globe2, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronRight,
+  Clock,
+  Flame,
+  Globe2,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import { GAME_CATALOG } from '../data/games';
+import { GameIcon } from './GameIcon';
 import type { AppRoute } from './Navbar';
 
 interface HomePageProps {
@@ -7,10 +17,10 @@ interface HomePageProps {
 }
 
 const AVATAR_BADGES = [
-  { initials: 'AY', bg: '#8B5CF6' },
-  { initials: 'ME', bg: '#0EA5E9' },
-  { initials: 'ZE', bg: '#EC4899' },
-  { initials: 'CA', bg: '#10B981' },
+  { initials: 'AY', bg: '#4E47A8' },
+  { initials: 'ME', bg: '#4277A1' },
+  { initials: 'ZE', bg: '#BE4E5D' },
+  { initials: 'CA', bg: '#2C7D6A' },
 ];
 
 export function HomePage({ onNavigate }: HomePageProps) {
@@ -28,8 +38,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 <span className="hero-title-accent">Eğlen!</span>
               </h1>
               <p className="hero-subtitle">
-                Arkadaşlarınla bir araya gel, renkli ve eğlenceli oyunları tarayıcında hemen oyna.
-                İlk oyunumuz Türkçe &amp; İngilizce destekli Kelime Oyunu ile rekabete başla!
+                Göz yormayan, sade ve erişilebilir oyun platformu. Türkçe &amp; İngilizce destekli
+                2–4 oyunculu Kelime Oyunu ile arkadaşlarınla hemen yarışmaya başla.
               </p>
 
               <div className="hero-cta-row">
@@ -40,7 +50,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   onClick={() => onNavigate('word-game')}
                 >
                   Hemen Başla
-                  <ArrowRight size={20} />
+                  <ArrowRight size={19} />
                 </button>
                 <button
                   id="hero-library-btn"
@@ -62,7 +72,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 </div>
                 <div className="social-proof-text">
                   100.000+ oyuncu
-                  <span className="social-proof-sub">aramıza katıldı!</span>
+                  <span className="social-proof-sub">aramıza katıldı</span>
                 </div>
               </div>
             </div>
@@ -78,7 +88,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
             <aside className="popular-panel" aria-label="Popüler Oyunlar">
               <div className="popular-header">
-                <Flame size={20} color="#F97316" fill="#FDBA74" />
+                <Flame size={19} color="#C4842C" />
                 <span>Popüler Oyunlar</span>
               </div>
 
@@ -88,12 +98,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     key={game.id}
                     id={`popular-${game.id}`}
                     type="button"
-                    className="popular-item"
-                    onClick={() => onNavigate(game.playable ? 'word-game' : 'library')}
+                    disabled={!game.playable}
+                    aria-disabled={!game.playable}
+                    className={`popular-item ${!game.playable ? 'is-disabled' : ''}`}
+                    onClick={() => {
+                      if (game.playable) onNavigate('word-game');
+                    }}
                   >
-                    <span className="popular-thumb">
-                      <img src={game.image} alt={`${game.title} kapak görseli`} />
-                    </span>
+                    <GameIcon
+                      icon={game.icon}
+                      bg={game.iconBg}
+                      color={game.iconColor}
+                      size="md"
+                    />
                     <span className="popular-info">
                       <span className="popular-name">
                         {game.title}
@@ -106,7 +123,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       <span className="popular-tagline">{game.tagline}</span>
                     </span>
                     <span className="popular-arrow" aria-hidden="true">
-                      <ChevronRight size={16} />
+                      {game.playable ? <ChevronRight size={16} /> : <Clock size={14} />}
                     </span>
                   </button>
                 ))}
@@ -126,14 +143,14 @@ export function HomePage({ onNavigate }: HomePageProps) {
         </div>
       </section>
 
-      {/* Oyun Tanıtım Bölümü */}
+      {/* Öne Çıkan Oyun */}
       <section className="section-block">
         <div className="container">
           <div className="section-heading-row">
             <div>
               <h2 className="section-title">Öne Çıkan Oyun</h2>
               <p className="section-subtitle">
-                Platformun ilk oynanabilir oyunuyla 2–4 kişi aynı anda kelime yarışına katıl.
+                Platformun ilk aktif oyunuyla 2–4 kişi aynı anda kelime yarışına katıl.
               </p>
             </div>
             <button
@@ -158,13 +175,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
               <div className="spotlight-tags">
                 <span className="feature-pill">
-                  <Users size={16} color="#6D4AFF" /> 2–4 Oyuncu
+                  <Users size={16} color="#4E47A8" /> 2–4 Oyuncu
                 </span>
                 <span className="feature-pill">
-                  <Globe2 size={16} color="#EC4899" /> Türkçe &amp; English
+                  <Globe2 size={16} color="#2C7D6A" /> Türkçe &amp; English
                 </span>
                 <span className="feature-pill">
-                  <Sparkles size={16} color="#F59E0B" /> x2 / x3 Çarpanlar
+                  <Sparkles size={16} color="#C4842C" /> 15×15 Çarpanlı Tahta
                 </span>
               </div>
 
@@ -191,32 +208,32 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
           <div className="highlights-grid">
             <article className="highlight-card">
-              <span className="highlight-icon" style={{ background: '#EFEAFF', color: '#6D4AFF' }}>
+              <span className="highlight-icon" style={{ background: '#ECEAF9', color: '#4E47A8' }}>
                 <Users size={22} />
               </span>
               <h3>Sıra Tabanlı Rekabet</h3>
               <p>
-                2, 3 veya 4 oyuncu seç, aktif oyuncu vurgusunu ve kalan tur süresini her an net biçimde takip et.
+                2, 3 veya 4 oyuncu seç; aktif oyuncu vurgusunu, kalan süreyi ve skorları tek bakışta takip et.
               </p>
             </article>
 
             <article className="highlight-card">
-              <span className="highlight-icon" style={{ background: '#FCE7F3', color: '#DB2777' }}>
+              <span className="highlight-icon" style={{ background: '#E4EEF6', color: '#305D82' }}>
                 <Globe2 size={22} />
               </span>
               <h3>Ayrı Dil &amp; Harf Puanları</h3>
               <p>
-                Türkçe (İ/I duyarlı) ve İngilizce için ayrı sözlük doğrulaması ve ayrı harf değer tabloları sunulur.
+                Türkçe (İ/I duyarlı) ve İngilizce için ayrı sözlük doğrulaması ve hizalı harf puan tabloları sunulur.
               </p>
             </article>
 
             <article className="highlight-card">
-              <span className="highlight-icon" style={{ background: '#D1FAE5', color: '#059669' }}>
+              <span className="highlight-icon" style={{ background: '#E3F1EC', color: '#1E5B4C' }}>
                 <ShieldCheck size={22} />
               </span>
-              <h3>Güvenilir Hata Yönetimi</h3>
+              <h3>Göz Dostu &amp; Erişilebilir</h3>
               <p>
-                Geçersiz kelime, sıra dışı hamle, boşluklu dizilim ve bağlantı kopması durumlarında açık yönlendirme alın.
+                Okunaklı tipografi, sakin pastel kontrast ve mobil başparmak bölgesine uygun kontrollerle yorulmadan oyna.
               </p>
             </article>
           </div>

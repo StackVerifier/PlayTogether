@@ -1,6 +1,16 @@
-import { Check, Clock, RefreshCw, RotateCcw, Shuffle, SkipForward, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  RotateCcw,
+  Shuffle,
+  SkipForward,
+  Sparkles,
+} from 'lucide-react';
 import { Fragment, useState, type DragEvent } from 'react';
-import { COL_LABELS, MULTIPLIER_LABELS, ROW_LABELS } from '../../game/config';
+import { COL_LABELS, MULTIPLIER_LABELS, RACK_SIZE, ROW_LABELS } from '../../game/config';
 import type { BoardCell, PlacedTile, Player, Tile } from '../../game/types';
 
 interface LivePreview {
@@ -59,6 +69,7 @@ export function GameBoard({
   onConfirmSwap,
 }: GameBoardProps) {
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const [boardZoomed, setBoardZoomed] = useState(false);
 
   const draftMap = new Map<string, PlacedTile>();
   const draftTileIds = new Set<string>();
@@ -67,7 +78,11 @@ export function GameBoard({
     draftTileIds.add(p.tile.id);
   }
 
-  const availableRack = activePlayer.rack.filter((t) => !draftTileIds.has(t.id));
+  // Always preserve exactly 7 fixed rack slots so placing tiles NEVER shifts layout or buttons
+  const rackSlots: Array<Tile | null> = Array.from({ length: RACK_SIZE }, (_, idx) => {
+    return activePlayer.rack[idx] ?? null;
+  });
+
   const controlsDisabled = !isConnected || isGameFinished;
 
   const handleDragStart = (e: DragEvent<HTMLButtonElement>, tile: Tile) => {
@@ -103,7 +118,7 @@ export function GameBoard({
 
   return (
     <section className="board-column" aria-label="Oyun tahtası ve harf karoları">
-      {/* Turn Indicator & Live Word Preview */}
+      {/* Turn Indicator, Live Word Preview & Mobile Board Zoom Toggle */}
       <div className="turn-status-strip">
         <span className="turn-who">
           <span className="turn-dot" style={{ background: activePlayer.color }} />
@@ -112,7 +127,7 @@ export function GameBoard({
 
         {livePreview.status === 'valid' && (
           <span id="live-preview-chip" className="preview-chip valid">
-            <Sparkles size={14} />
+            <Sparkles size={13} />
             {livePreview.label}
           </span>
         )}
@@ -126,11 +141,23 @@ export function GameBoard({
             {livePreview.label}
           </span>
         )}
+
+        <button
+          id="board-zoom-toggle"
+          type="button"
+          className="zoom-toggle-btn"
+          aria-pressed={boardZoomed}
+          onClick={() => setBoardZoomed((prev) => !prev)}
+          title={boardZoomed ? 'Tahtayı ekrana sığdır' : 'Tahtayı yakınlaştır'}
+        >
+          {boardZoomed ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          <span>{boardZoomed ? 'Sığdır' : 'Yakınlaştır'}</span>
+        </button>
       </div>
 
       {/* 15x15 Board with A-O x 1-15 Coordinates */}
       <div className="board-wrapper">
-        <div className="board-scroll-container">
+        <div className={`board-scroll-container ${boardZoomed ? 'is-zoomed' : 'is-fit'}`}>
           <div className="board-with-coords" role="grid" aria-label="15'e 15 standart kelime tahtası">
             <span className="coord-corner" aria-hidden="true" />
             {COL_LABELS.map((label) => (
@@ -194,7 +221,12 @@ export function GameBoard({
                             : `${coordLabel}${multLabel.fullTitle ? ` ${multLabel.fullTitle}` : ''}`
                       }
                       onClick={() =>
-                        handleCellClick(cell.row, cell.col, Boolean(draftPlacement), Boolean(committedTile))
+                        handleCellClick(
+                          cell.row,
+                          cell.col,
+                          Boolean(draftPlacement),
+                          Boolean(committedTile),
+                        )
                       }
                       onDragOver={(e) => {
                         if (!hasTile && !controlsDisabled && !swapMode) {
@@ -245,21 +277,25 @@ export function GameBoard({
 
         <div className="board-legend" aria-label="Özel kare açıklamaları">
           <span className="legend-chip">
-            <span className="legend-swatch" style={{ background: '#f43f5e' }} /> 3K: Kelimenin 3 Katı
+            <span className="legend-swatch" style={{ background: 'var(--mult-tw-bg)' }} /> 3K:
+            Kelime ×3
           </span>
           <span className="legend-chip">
-            <span className="legend-swatch" style={{ background: '#8b5cf6' }} /> 2K: Kelimenin 2 Katı
+            <span className="legend-swatch" style={{ background: 'var(--mult-dw-bg)' }} /> 2K:
+            Kelime ×2
           </span>
           <span className="legend-chip">
-            <span className="legend-swatch" style={{ background: '#10b981' }} /> 3H: Harfin 3 Katı
+            <span className="legend-swatch" style={{ background: 'var(--mult-tl-bg)' }} /> 3H:
+            Harf ×3
           </span>
           <span className="legend-chip">
-            <span className="legend-swatch" style={{ background: '#f59e0b' }} /> 2H: Harfin 2 Katı
+            <span className="legend-swatch" style={{ background: 'var(--mult-dl-bg)' }} /> 2H:
+            Harf ×2
           </span>
         </div>
       </div>
 
-      {/* Bottom Dock: Timer + Letter Rack + Actions */}
+      {/* Fixed Tabular Bottom Dock (Sticky Thumb Zone on Mobile) */}
       <div className="bottom-dock">
         <div className="dock-primary-row">
           <div
@@ -267,55 +303,59 @@ export function GameBoard({
             className={`timer-pill ${timeLeftSec !== null && timeLeftSec <= 15 && !isGameFinished ? 'urgent' : ''}`}
             aria-label="Kalan tur süresi"
           >
-            <Clock size={18} />
+            <Clock size={17} />
             <span>{timeLeftSec === null ? '∞' : formatTimer(timeLeftSec)}</span>
           </div>
 
           <div className="rack-tray" aria-label="Oyuncu harf rafı">
-            {availableRack.length === 0 ? (
-              <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--ink-400)', padding: '0 8px' }}>
-                Tüm taşlar tahtada!
-              </span>
-            ) : (
-              availableRack.map((tile) => {
-                const isSelected = !swapMode && selectedTileId === tile.id;
-                const isSwapPicked = swapMode && swapSelectedIds.includes(tile.id);
-
+            {rackSlots.map((tile, slotIdx) => {
+              if (!tile || draftTileIds.has(tile.id)) {
                 return (
-                  <button
-                    key={tile.id}
-                    id={`rack-tile-${tile.id}`}
-                    type="button"
-                    draggable={!controlsDisabled && !swapMode}
-                    className={`rack-tile-btn ${isSelected ? 'selected' : ''} ${isSwapPicked ? 'swap-selected' : ''}`}
-                    disabled={controlsDisabled}
-                    aria-pressed={isSelected || isSwapPicked}
-                    aria-label={
-                      tile.isBlank
-                        ? 'BOŞ joker taşı, istediğin harf yerine kullanılır, 0 puan'
-                        : `${tile.letter} harf taşı, ${tile.points} puan`
-                    }
-                    onClick={() => onSelectRackTile(tile.id)}
-                    onDragStart={(e) => handleDragStart(e, tile)}
-                  >
-                    <span className={`tile ${tile.isBlank ? 'is-blank' : ''}`}>
-                      {tile.isBlank ? (
-                        <span className="blank-tag">BOŞ</span>
-                      ) : (
-                        <span className="tile-letter">{tile.letter}</span>
-                      )}
-                      <span className="tile-points">{tile.points}</span>
-                    </span>
-                  </button>
+                  <span
+                    key={`empty-slot-${slotIdx}`}
+                    className="rack-slot-empty"
+                    aria-hidden="true"
+                  />
                 );
-              })
-            )}
+              }
+
+              const isSelected = !swapMode && selectedTileId === tile.id;
+              const isSwapPicked = swapMode && swapSelectedIds.includes(tile.id);
+
+              return (
+                <button
+                  key={tile.id}
+                  id={`rack-tile-${tile.id}`}
+                  type="button"
+                  draggable={!controlsDisabled && !swapMode}
+                  className={`rack-tile-btn ${isSelected ? 'selected' : ''} ${isSwapPicked ? 'swap-selected' : ''}`}
+                  disabled={controlsDisabled}
+                  aria-pressed={isSelected || isSwapPicked}
+                  aria-label={
+                    tile.isBlank
+                      ? 'BOŞ joker taşı, istediğin harf yerine kullanılır, 0 puan'
+                      : `${tile.letter} harf taşı, ${tile.points} puan`
+                  }
+                  onClick={() => onSelectRackTile(tile.id)}
+                  onDragStart={(e) => handleDragStart(e, tile)}
+                >
+                  <span className={`tile ${tile.isBlank ? 'is-blank' : ''}`}>
+                    {tile.isBlank ? (
+                      <span className="blank-tag">BOŞ</span>
+                    ) : (
+                      <span className="tile-letter">{tile.letter}</span>
+                    )}
+                    <span className="tile-points">{tile.points}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <button
             id="submit-word-btn"
             type="button"
-            className="btn btn-violet"
+            className="btn btn-violet dock-submit-btn"
             disabled={controlsDisabled || swapMode}
             onClick={onSubmitMove}
           >
@@ -326,10 +366,7 @@ export function GameBoard({
 
         {swapMode && (
           <div className="swap-confirm-bar">
-            <span>
-              Değiştirmek istediğin taşları seç ({swapSelectedIds.length} seçili). Değişim o turu
-              puansız pas geçer.
-            </span>
+            <span>Değişim ({swapSelectedIds.length} seçili) — tur puansız pas geçilir.</span>
             <div style={{ display: 'flex', gap: 8 }}>
               <button
                 type="button"
@@ -338,7 +375,7 @@ export function GameBoard({
                 onClick={onConfirmSwap}
               >
                 <RefreshCw size={15} />
-                Değişimi Onayla
+                Onayla
               </button>
               <button type="button" className="btn btn-white btn-sm" onClick={onToggleSwapMode}>
                 İptal
@@ -351,42 +388,42 @@ export function GameBoard({
           <button
             id="recall-tiles-btn"
             type="button"
-            className="btn btn-white btn-sm"
+            className="btn btn-white btn-sm dock-action-btn"
             disabled={controlsDisabled || draftPlacements.length === 0}
             onClick={onRecallAll}
           >
             <RotateCcw size={15} />
-            Geri Al
+            <span>Geri Al</span>
           </button>
           <button
             id="shuffle-rack-btn"
             type="button"
-            className="btn btn-white btn-sm"
+            className="btn btn-white btn-sm dock-action-btn"
             disabled={controlsDisabled}
             onClick={onShuffleRack}
           >
             <Shuffle size={15} />
-            Karıştır
+            <span>Karıştır</span>
           </button>
           <button
             id="swap-tiles-btn"
             type="button"
-            className={`btn btn-sm ${swapMode ? 'btn-pink' : 'btn-white'}`}
+            className={`btn btn-sm dock-action-btn ${swapMode ? 'btn-pink' : 'btn-white'}`}
             disabled={controlsDisabled}
             onClick={onToggleSwapMode}
           >
             <RefreshCw size={15} />
-            Taş Değiştir
+            <span>Değiştir</span>
           </button>
           <button
             id="pass-turn-btn"
             type="button"
-            className="btn btn-soft btn-sm"
+            className="btn btn-soft btn-sm dock-action-btn"
             disabled={controlsDisabled}
             onClick={onPassTurn}
           >
             <SkipForward size={15} />
-            Pas Geç
+            <span>Pas Geç</span>
           </button>
         </div>
       </div>

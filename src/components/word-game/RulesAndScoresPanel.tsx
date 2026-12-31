@@ -1,11 +1,11 @@
-import { BookOpen, Calculator, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import { BookOpen, Calculator, ChevronDown, ChevronUp, Table2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BINGO_BONUS, LETTER_TABLES } from '../../game/config';
-import { getDefaultDictionary } from '../../game/dictionary';
 import type { Language, LetterSpec } from '../../game/types';
 
 interface RulesAndScoresPanelProps {
   activeLanguage: Language;
+  mode?: 'full' | 'rules' | 'scores';
 }
 
 function groupByPoints(specs: LetterSpec[]): Array<{ points: number; letters: LetterSpec[] }> {
@@ -20,169 +20,182 @@ function groupByPoints(specs: LetterSpec[]): Array<{ points: number; letters: Le
     .map(([points, letters]) => ({ points, letters }));
 }
 
-export function RulesAndScoresPanel({ activeLanguage }: RulesAndScoresPanelProps) {
+export function RulesAndScoresPanel({ activeLanguage, mode = 'full' }: RulesAndScoresPanelProps) {
   const [tableLang, setTableLang] = useState<Language>(activeLanguage);
-  const [scoringOpen, setScoringOpen] = useState(false);
+  const [scoringOpen, setScoringOpen] = useState(mode === 'rules');
 
   useEffect(() => {
     setTableLang(activeLanguage);
   }, [activeLanguage]);
 
   const groupedLetters = useMemo(() => groupByPoints(LETTER_TABLES[tableLang]), [tableLang]);
-  const sampleWords = useMemo(
-    () => getDefaultDictionary(tableLang).getSampleWords(8),
-    [tableLang],
-  );
-  const dictSize = useMemo(() => getDefaultDictionary(tableLang).size, [tableLang]);
+
+  const showRules = mode === 'full' || mode === 'rules';
+  const showScores = mode === 'full' || mode === 'scores';
 
   return (
-    <aside className="rules-column" aria-label="Kurallar ve harf puanları">
+    <aside
+      className={mode === 'full' ? 'rules-column' : 'rules-sheet-body'}
+      aria-label="Kurallar ve harf puanları"
+    >
       {/* Nasıl Oynanır? */}
-      <div className="panel-card">
-        <div className="panel-title">
-          <span className="panel-title-left">
-            <BookOpen size={18} color="#6D4AFF" />
-            Nasıl Oynanır?
-          </span>
-        </div>
-
-        <ul className="rules-list">
-          <li>
-            <strong>Başlangıç:</strong> 2–4 oyuncu torbadan birer taş çeker; <code>BOŞ</code> çeken
-            veya <code>A</code> harfine en yakın olan ilk başlar. Her oyuncu 7 taş alır (toplam 100 taş).
-          </li>
-          <li>
-            İlk kelime 15×15 tahtanın merkezindeki <strong>H8 (★)</strong> karesinden geçmeli ve en
-            az 2 harfli olmalıdır.
-          </li>
-          <li>
-            Kelimeler yalnızca soldan sağa veya yukarıdan aşağı oluşturulur; çapraz ve sağdan sola
-            kelime kabul edilmez.
-          </li>
-          <li>
-            <strong>İzin Verilmeyenler:</strong> Özel isimler (hem cins hem özel olan{' '}
-            <em>Bahar</em> gibi kelimeler hariç), kısaltmalar (ör. <em>TDK</em>) ve kesme işaretli
-            kelimeler kullanılamaz.
-          </li>
-          <li>
-            İstediğin taşları değiştirebilirsin; değişim yapılan tur puansız pas geçilir.
-          </li>
-        </ul>
-
-        <button
-          id="scoring-rules-toggle"
-          type="button"
-          className="btn btn-soft btn-sm scoring-guide-toggle"
-          aria-expanded={scoringOpen}
-          onClick={() => setScoringOpen((prev) => !prev)}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Calculator size={15} />
-            Puan Hesaplama Kuralları
-          </span>
-          {scoringOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </button>
-
-        {scoringOpen && (
-          <div id="scoring-guide-body" className="scoring-guide-body">
-            <p>
-              • <strong>Önce Harf Çarpanı:</strong> <code>2H</code> (Harfin 2 Katı) ve{' '}
-              <code>3H</code> (Harfin 3 Katı) yalnızca yeni konulan taşın puanını çarpar.
-            </p>
-            <p>
-              • <strong>Sonra Kelime Çarpanı:</strong> <code>2K</code>, ilk hamlede{' '}
-              <code>H8 ★</code> ve <code>3K</code> tüm kelime toplamını çarpar. İki kez{' '}
-              <code>2K</code> karesi geçilirse toplam <strong>4×</strong> çarpılır.
-            </p>
-            <p>
-              • <strong>BOŞ (Joker) Taşlar:</strong> Her harfin yerine geçer ancak her karede{' '}
-              <strong>0 puan</strong> değerindedir.
-            </p>
-            <p>
-              • <strong>7 Taş Bonusu:</strong> Tek elde 7 taşın tamamını kullanan oyuncu çarpanlar
-              hesaplandıktan sonra <strong>+{BINGO_BONUS} bonus puan</strong> kazanır!
-            </p>
-            <p>
-              • <strong>Oyun Sonu Ayarı:</strong> Elinde taş kalanlardan kalan taş puanları düşülür;
-              tüm taşlarını bitiren oyuncu varsa diğerlerinin kalan puan toplamı ona eklenir.
-            </p>
-            <div className="scoring-example">
-              Örnek (TR): <strong>ADET</strong> → A(1×2=2) + D(3) + E(1) + T(1) = 7 puan.{' '}
-              <code>3K</code> karesiyle 7×3 = <strong>21 puan!</strong>
+      {showRules && (
+        <div className={mode === 'full' ? 'panel-card' : 'sheet-section'}>
+          {mode === 'full' && (
+            <div className="panel-title">
+              <span className="panel-title-left">
+                <BookOpen size={18} color="var(--violet-500)" />
+                Nasıl Oynanır?
+              </span>
             </div>
-          </div>
-        )}
-      </div>
+          )}
 
-      {/* Harf Puanları (TR / EN Ayrı Tablolar) */}
-      <div className="panel-card">
-        <div className="panel-title">
-          <span className="panel-title-left">
-            <Sparkles size={18} color="#EC4899" />
-            Harf Puanları (100 Taş)
-          </span>
-        </div>
+          <ul className="rules-list">
+            <li>
+              <strong>Başlangıç:</strong> 2–4 oyuncu torbadan birer taş çeker; <code>BOŞ</code>{' '}
+              çeken veya <code>A</code> harfine en yakın olan ilk başlar.
+            </li>
+            <li>
+              İlk kelime 15×15 tahtanın merkezindeki <strong>H8 (★)</strong> karesinden geçmeli ve
+              en az 2 harfli olmalıdır.
+            </li>
+            <li>
+              Kelimeler soldan sağa veya yukarıdan aşağı oluşturulur; çapraz ve sağdan sola kelime
+              kabul edilmez.
+            </li>
+            <li>
+              Özel isimler (<em>Bahar</em> gibi cins isim olanlar hariç), kısaltmalar (<em>TDK</em>)
+              ve kesme işaretli kelimeler kullanılamaz.
+            </li>
+            <li>
+              Rafındaki taşı seçip kareye tıkla ya da sürükle. Değişim yapılan tur puansız pas
+              geçilir.
+            </li>
+          </ul>
 
-        <div className="lang-tabs" role="tablist" aria-label="Harf puan tablosu dili">
           <button
-            id="letter-tab-tr"
+            id={mode === 'full' ? 'scoring-rules-toggle' : 'sheet-scoring-rules-toggle'}
             type="button"
-            role="tab"
-            aria-selected={tableLang === 'tr'}
-            className={`lang-tab ${tableLang === 'tr' ? 'active' : ''}`}
-            onClick={() => setTableLang('tr')}
+            className="btn btn-soft btn-sm scoring-guide-toggle"
+            aria-expanded={scoringOpen}
+            onClick={() => setScoringOpen((prev) => !prev)}
           >
-            Türkçe (TR)
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Calculator size={15} />
+              Puan Hesaplama Kuralları
+            </span>
+            {scoringOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
-          <button
-            id="letter-tab-en"
-            type="button"
-            role="tab"
-            aria-selected={tableLang === 'en'}
-            className={`lang-tab ${tableLang === 'en' ? 'active' : ''}`}
-            onClick={() => setTableLang('en')}
-          >
-            English (EN)
-          </button>
-        </div>
 
-        <div id={`letter-table-${tableLang}`} className="letter-table-groups" role="tabpanel">
-          {groupedLetters.map((group) => (
-            <div key={group.points} className="letter-point-group">
-              <span className="point-chip">{group.points} P</span>
-              <div className="mini-tiles-wrap">
-                {group.letters.map((item) => (
-                  <span
-                    key={item.letter}
-                    className={`mini-tile ${item.isBlank ? 'is-blank' : ''}`}
-                    title={
-                      item.isBlank
-                        ? `Joker taş: 0 puan (${item.count} adet)`
-                        : `${item.letter}: ${item.points} puan (${item.count} adet)`
-                    }
-                  >
-                    {item.letter}
-                    <small>×{item.count}</small>
-                  </span>
-                ))}
+          {scoringOpen && (
+            <div
+              id={mode === 'full' ? 'scoring-guide-body' : 'sheet-scoring-guide-body'}
+              className="scoring-guide-body"
+            >
+              <p>
+                • <strong>Önce Harf Katları:</strong> <code>2H</code> ve <code>3H</code> yalnızca
+                yeni konulan taşın puanını çarpar.
+              </p>
+              <p>
+                • <strong>Sonra Kelime Katları:</strong> <code>2K</code>, ilk hamlede{' '}
+                <code>H8 ★</code> ve <code>3K</code> tüm kelimeyi çarpar. İki <code>2K</code> karesi{' '}
+                <strong>4×</strong> eder.
+              </p>
+              <p>
+                • <strong>BOŞ (Joker):</strong> Her harfin yerine geçer ancak her karede{' '}
+                <strong>0 puan</strong> değerindedir.
+              </p>
+              <p>
+                • <strong>7 Taş Bonusu:</strong> Çarpanlardan sonra <strong>+{BINGO_BONUS} puan</strong>{' '}
+                eklenir.
+              </p>
+              <p>
+                • <strong>Oyun Sonu:</strong> Kalan taş puanları düşülür; taşlarını bitirene
+                diğerlerinin toplamı eklenir.
+              </p>
+              <div className="scoring-example">
+                <strong>ADET</strong> → A(1×2=2) + D(3) + E(1) + T(1) = 7 puan. <code>3K</code> ile
+                7×3 = <strong>21 puan</strong>.
               </div>
             </div>
-          ))}
+          )}
         </div>
+      )}
 
-        <div className="sample-words-box">
-          <div className="sample-words-title">
-            Örnek {tableLang === 'tr' ? 'Türkçe' : 'İngilizce'} kelimeler ({dictSize} kayıtlı kelime):
-          </div>
-          <div className="sample-words-chips">
-            {sampleWords.map((word) => (
-              <span key={word} className="sample-word-chip">
-                {word}
+      {/* Harf Puanları — Tabular Aligned Grid (Örnek kelimeler kaldırıldı) */}
+      {showScores && (
+        <div className={mode === 'full' ? 'panel-card' : 'sheet-section'}>
+          {mode === 'full' && (
+            <div className="panel-title">
+              <span className="panel-title-left">
+                <Table2 size={18} color="var(--sage-600)" />
+                Harf Puanları (100 Taş)
               </span>
+            </div>
+          )}
+
+          <div className="lang-tabs" role="tablist" aria-label="Harf puan tablosu dili">
+            <button
+              id={mode === 'full' ? 'letter-tab-tr' : 'sheet-letter-tab-tr'}
+              type="button"
+              role="tab"
+              aria-selected={tableLang === 'tr'}
+              className={`lang-tab ${tableLang === 'tr' ? 'active' : ''}`}
+              onClick={() => setTableLang('tr')}
+            >
+              Türkçe (TR)
+            </button>
+            <button
+              id={mode === 'full' ? 'letter-tab-en' : 'sheet-letter-tab-en'}
+              type="button"
+              role="tab"
+              aria-selected={tableLang === 'en'}
+              className={`lang-tab ${tableLang === 'en' ? 'active' : ''}`}
+              onClick={() => setTableLang('en')}
+            >
+              English (EN)
+            </button>
+          </div>
+
+          <div
+            id={mode === 'full' ? `letter-table-${tableLang}` : `sheet-letter-table-${tableLang}`}
+            className="score-table"
+            role="table"
+            aria-label={`${tableLang === 'tr' ? 'Türkçe' : 'İngilizce'} harf puan tablosu`}
+          >
+            <div className="score-table-head" role="row">
+              <span role="columnheader">Puan</span>
+              <span role="columnheader">Harf × Adet</span>
+            </div>
+
+            {groupedLetters.map((group) => (
+              <div key={group.points} className="score-table-row" role="row">
+                <span className="score-table-pts" role="rowheader">
+                  {group.points} P
+                </span>
+                <div className="score-table-cells" role="cell">
+                  {group.letters.map((item) => (
+                    <span
+                      key={item.letter}
+                      className={`score-cell-tile ${item.isBlank ? 'is-blank' : ''}`}
+                      title={
+                        item.isBlank
+                          ? `Joker taş: 0 puan (${item.count} adet)`
+                          : `${item.letter}: ${item.points} puan (${item.count} adet)`
+                      }
+                    >
+                      <span className="cell-letter">
+                        {item.isBlank ? (tableLang === 'tr' ? 'BOŞ' : 'JOK') : item.letter}
+                      </span>
+                      <span className="cell-count">×{item.count}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </div>
-      </div>
+      )}
     </aside>
   );
 }

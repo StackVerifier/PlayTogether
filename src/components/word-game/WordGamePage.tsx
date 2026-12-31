@@ -1,18 +1,28 @@
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
+  Clock,
   Globe2,
+  History,
   Info,
+  Package,
   RefreshCw,
   Settings,
+  Table2,
   Users,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ALPHABET_ORDER, BINGO_BONUS, DEFAULT_PLAYER_PRESETS, LANGUAGE_LABELS } from '../../game/config';
+import {
+  ALPHABET_ORDER,
+  BINGO_BONUS,
+  DEFAULT_PLAYER_PRESETS,
+  LANGUAGE_LABELS,
+} from '../../game/config';
 import { useConnectionManager } from '../../game/connection';
 import { getDefaultDictionary } from '../../game/dictionary';
 import {
@@ -30,6 +40,7 @@ import { validateMove } from '../../game/validation';
 import { GameBoard } from './GameBoard';
 import { GameOverModal } from './GameOverModal';
 import { GameSetupModal } from './GameSetupModal';
+import { InvalidWordModal } from './InvalidWordModal';
 import { RulesAndScoresPanel } from './RulesAndScoresPanel';
 import { Scoreboard } from './Scoreboard';
 
@@ -46,6 +57,15 @@ interface PendingBlankPlacement {
   tile: Tile;
   row: number;
   col: number;
+}
+
+type MobileSheet = 'rules' | 'scores' | 'history' | null;
+
+function formatTimer(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function WordGamePage({ onBack }: WordGamePageProps) {
@@ -66,6 +86,8 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
   const [infoOpen, setInfoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingBlank, setPendingBlank] = useState<PendingBlankPlacement | null>(null);
+  const [invalidWordsPopup, setInvalidWordsPopup] = useState<string[] | null>(null);
+  const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
 
   const [draftPlacements, setDraftPlacements] = useState<PlacedTile[]>([]);
   const [selectedTileId, setSelectedTileId] = useState<string | null>(null);
@@ -89,14 +111,12 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
   );
   const activePlayer = gameState.players[gameState.currentPlayerIndex];
 
-  // Persist active game whenever state changes after setup
   useEffect(() => {
     if (!setupOpen && gameState.status === 'playing') {
       saveGameState(gameState);
     }
   }, [gameState, setupOpen]);
 
-  // Reset turn timer whenever turn changes or game starts
   useEffect(() => {
     if (setupOpen || gameState.status !== 'playing' || gameState.turnDurationSec <= 0) {
       setTimeLeftSec(gameState.turnDurationSec > 0 ? gameState.turnDurationSec : null);
@@ -105,7 +125,6 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     setTimeLeftSec(gameState.turnDurationSec);
   }, [gameState.turnNumber, gameState.turnDurationSec, gameState.status, gameState.id, setupOpen]);
 
-  // Countdown tick
   useEffect(() => {
     if (
       setupOpen ||
@@ -123,7 +142,6 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     return () => window.clearInterval(id);
   }, [setupOpen, gameState.status, connection.isConnected, timeLeftSec === null]);
 
-  // Auto-pass on timeout
   useEffect(() => {
     if (setupOpen || gameState.status !== 'playing' || !connection.isConnected) return;
     if (timeLeftSec !== 0) return;
@@ -143,7 +161,6 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     }
   }, [timeLeftSec, setupOpen, gameState, activePlayer.name, connection.isConnected]);
 
-  // Clear success banner automatically
   useEffect(() => {
     if (!feedback || feedback.type !== 'success') return;
     const timer = window.setTimeout(() => setFeedback(null), 5000);
@@ -154,9 +171,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     if (draftPlacements.length === 0) {
       return {
         status: 'empty' as const,
-        label: gameState.isFirstMove
-          ? 'İlk kelime merkezdeki H8 (★) karesinden geçmeli'
-          : 'Taşları mevcut harflere bitişik yerleştir',
+        label: gameState.isFirstMove ? 'İlk hamle: H8 (★)' : 'Mevcut harfe bağla',
       };
     }
 
@@ -171,17 +186,17 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
           res.errorCode === 'INVALID_WORD' && res.invalidWords
             ? `Sözlükte yok: ${res.invalidWords.join(', ')}`
             : res.errorCode === 'MUST_COVER_CENTER'
-              ? 'Merkezdeki H8 (★) karesinden geçmeli'
+              ? 'H8 (★) gerekli'
               : res.errorCode === 'FIRST_MOVE_TOO_SHORT'
-                ? 'En az 2 harf gerekli'
+                ? 'En az 2 harf'
                 : res.errorCode === 'BLANK_LETTER_REQUIRED'
-                  ? 'BOŞ taş için harf seçilmeli'
+                  ? 'Joker harf seç'
                   : res.errorCode === 'GAP_IN_WORD'
-                    ? 'Aralarda boşluk var'
+                    ? 'Boşluk bırakma'
                     : res.errorCode === 'NOT_IN_LINE'
-                      ? 'Aynı satır/sütunda olmalı'
+                      ? 'Aynı hizada olmalı'
                       : res.errorCode === 'NOT_CONNECTED'
-                        ? 'Mevcut harfe bağlanmalı'
+                        ? 'Mevcut harfe bağla'
                         : 'Hamleyi kontrol et',
       };
     }
@@ -190,7 +205,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     const wordList = breakdown.words.map((w) => w.word).join(', ');
     return {
       status: 'valid' as const,
-      label: `${wordList} → +${breakdown.totalScore} puan`,
+      label: `${wordList} → +${breakdown.totalScore} P`,
     };
   }, [draftPlacements, gameState, activePlayer.id, dictionary, connection.isConnected]);
 
@@ -202,13 +217,14 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
       setDraftPlacements([]);
       setSelectedTileId(null);
       setPendingBlank(null);
+      setInvalidWordsPopup(null);
       setSwapMode(false);
       setSwapSelectedIds([]);
 
       const starter = fresh.players[fresh.currentPlayerIndex];
       const drawn = fresh.startingDraw?.[fresh.currentPlayerIndex];
       const drawSummary = drawn
-        ? ` Başlangıç çekilişi: ${starter.name} (${drawn.letter}) ilk başlar!`
+        ? ` Çekiliş: ${starter.name} (${drawn.letter}) ilk başlar.`
         : '';
 
       setFeedback({
@@ -227,6 +243,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     setDraftPlacements([]);
     setSelectedTileId(null);
     setPendingBlank(null);
+    setInvalidWordsPopup(null);
     setSwapMode(false);
     setSwapSelectedIds([]);
     setFeedback({ type: 'success', text: 'Kaydedilmiş oyun yüklendi. Kaldığın yerden devam!' });
@@ -306,6 +323,11 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     });
 
     if (!res.ok) {
+      if (res.errorCode === 'INVALID_WORD' && res.invalidWords && res.invalidWords.length > 0) {
+        setInvalidWordsPopup(res.invalidWords);
+        setFeedback(null);
+        return;
+      }
       setFeedback({ type: 'error', text: res.message });
       return;
     }
@@ -313,6 +335,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     setGameState(res.state);
     setDraftPlacements([]);
     setSelectedTileId(null);
+    setInvalidWordsPopup(null);
 
     if (res.state.status === 'finished') {
       clearGameState();
@@ -321,11 +344,11 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     const words = res.breakdown?.words.map((w) => w.word).join(', ') ?? '';
     const bonusText =
       res.breakdown && res.breakdown.bingoBonus > 0
-        ? ` (+${res.breakdown.bingoBonus} tam el bonusu!)`
+        ? ` (+${res.breakdown.bingoBonus} tam el bonusu)`
         : '';
     setFeedback({
       type: 'success',
-      text: `${activePlayer.name}, "${words}" ile +${res.breakdown?.totalScore ?? 0} puan kazandı!${bonusText}`,
+      text: `${activePlayer.name}, "${words}" ile +${res.breakdown?.totalScore ?? 0} puan kazandı.${bonusText}`,
     });
   }, [activePlayer, connection.isConnected, dictionary, draftPlacements, gameState]);
 
@@ -382,7 +405,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     <main className="main-content word-game-shell">
       <div className="container">
         <div className="game-frame">
-          {/* Header Bar */}
+          {/* Calm Header Bar */}
           <header className="game-topbar">
             <div className="game-topbar-left">
               <button
@@ -392,13 +415,13 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 aria-label="Kütüphaneye dön"
                 onClick={onBack}
               >
-                <ChevronLeft size={22} />
+                <ChevronLeft size={21} />
               </button>
               <h1 className="game-topbar-title">Kelime Oyunu</h1>
               <button
                 id="game-info-btn"
                 type="button"
-                className="topbar-icon-btn"
+                className="topbar-icon-btn desktop-only-btn"
                 aria-label="Oyun kuralları ve puanlama bilgisi"
                 onClick={() => setInfoOpen(true)}
               >
@@ -407,13 +430,13 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
             </div>
 
             <div className="game-topbar-right">
-              <span className="topbar-pill" aria-label="Oyun dili">
-                <Globe2 size={15} />
+              <span className="topbar-pill desktop-only-pill" aria-label="Oyun dili">
+                <Globe2 size={14} />
                 {LANGUAGE_LABELS[gameState.language]}
               </span>
 
-              <span id="player-count-badge" className="topbar-pill">
-                <Users size={15} />
+              <span id="player-count-badge" className="topbar-pill desktop-only-pill">
+                <Users size={14} />
                 {gameState.players.length} Oyuncu
               </span>
 
@@ -428,11 +451,13 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 }`}
               >
                 <span className="status-dot" />
-                {connection.status === 'connected'
-                  ? 'Çevrimiçi'
-                  : connection.status === 'reconnecting'
-                    ? 'Bağlanıyor...'
-                    : 'Bağlantı Koptu'}
+                <span className="status-text">
+                  {connection.status === 'connected'
+                    ? 'Çevrimiçi'
+                    : connection.status === 'reconnecting'
+                      ? 'Bağlanıyor'
+                      : 'Koptu'}
+                </span>
               </span>
 
               <div className="settings-popover-wrap">
@@ -486,6 +511,64 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
             </div>
           </header>
 
+          {/* Compact Mobile Quick Strip: Scores + Bag + Timer + 1-Tap Sheets */}
+          <div className="mobile-hud" aria-label="Mobil skor ve hızlı erişim çubuğu">
+            <div className="mobile-score-row">
+              {gameState.players.map((player, idx) => {
+                const isActive = idx === gameState.currentPlayerIndex;
+                return (
+                  <div
+                    key={player.id}
+                    className={`mobile-player-chip ${isActive ? 'active' : ''}`}
+                  >
+                    <span className="mobile-avatar" style={{ background: player.color }}>
+                      {player.avatar}
+                    </span>
+                    <span className="mobile-player-name">{player.name}</span>
+                    <span className="mobile-player-score">{player.score}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mobile-tools-row">
+              <span className="mobile-stat-pill" aria-label="Kalan taş sayısı">
+                <Package size={13} /> {gameState.bag.length}
+              </span>
+              <span
+                className={`mobile-stat-pill timer ${timeLeftSec !== null && timeLeftSec <= 15 && gameState.status === 'playing' ? 'urgent' : ''}`}
+                aria-label="Kalan tur süresi"
+              >
+                <Clock size={13} /> {timeLeftSec === null ? '∞' : formatTimer(timeLeftSec)}
+              </span>
+
+              <button
+                id="mobile-rules-btn"
+                type="button"
+                className="mobile-sheet-btn"
+                onClick={() => setMobileSheet('rules')}
+              >
+                <BookOpen size={14} /> Kurallar
+              </button>
+              <button
+                id="mobile-scores-btn"
+                type="button"
+                className="mobile-sheet-btn"
+                onClick={() => setMobileSheet('scores')}
+              >
+                <Table2 size={14} /> Puanlar
+              </button>
+              <button
+                id="mobile-history-btn"
+                type="button"
+                className="mobile-sheet-btn"
+                onClick={() => setMobileSheet('history')}
+              >
+                <History size={14} /> Geçmiş
+              </button>
+            </div>
+          </div>
+
           {/* Connection Alert Banner */}
           {connection.status !== 'connected' && (
             <div
@@ -496,8 +579,8 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
               <span className="game-banner-content">
                 <WifiOff size={18} />
                 {connection.status === 'reconnecting'
-                  ? 'Sunucuya yeniden bağlanılıyor, lütfen bekleyin...'
-                  : 'Bağlantı koptu! Hamleler geçici olarak duraklatıldı. Oyun durumun güvende.'}
+                  ? 'Yeniden bağlanılıyor, lütfen bekleyin...'
+                  : 'Bağlantı koptu. Hamleler duraklatıldı.'}
               </span>
               {connection.status === 'disconnected' && (
                 <button
@@ -521,30 +604,36 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
               role={feedback.type === 'error' ? 'alert' : 'status'}
             >
               <span className="game-banner-content">
-                {feedback.type === 'error' ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
+                {feedback.type === 'error' ? (
+                  <AlertTriangle size={17} />
+                ) : (
+                  <CheckCircle2 size={17} />
+                )}
                 <span>{feedback.text}</span>
               </span>
               <button
                 type="button"
                 aria-label="Bildirimi kapat"
                 onClick={() => setFeedback(null)}
-                style={{ color: 'inherit', padding: 2 }}
+                style={{ color: 'inherit', padding: 4 }}
               >
                 <X size={16} />
               </button>
             </div>
           )}
 
-          {/* Main 3-Column Game Arena */}
+          {/* Main 3-Column Game Arena (Desktop) / Single Zero-Ping-Pong Flow (Mobile) */}
           <div className="game-arena">
-            <Scoreboard
-              players={gameState.players}
-              currentPlayerIndex={gameState.currentPlayerIndex}
-              bagCount={gameState.bag.length}
-              turnNumber={gameState.turnNumber}
-              history={gameState.history}
-              startingDraw={gameState.startingDraw}
-            />
+            <div className="desktop-sidebar-slot">
+              <Scoreboard
+                players={gameState.players}
+                currentPlayerIndex={gameState.currentPlayerIndex}
+                bagCount={gameState.bag.length}
+                turnNumber={gameState.turnNumber}
+                history={gameState.history}
+                startingDraw={gameState.startingDraw}
+              />
+            </div>
 
             <GameBoard
               board={gameState.board}
@@ -568,10 +657,68 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
               onConfirmSwap={handleConfirmSwap}
             />
 
-            <RulesAndScoresPanel activeLanguage={gameState.language} />
+            <div className="desktop-sidebar-slot">
+              <RulesAndScoresPanel activeLanguage={gameState.language} />
+            </div>
           </div>
         </div>
       </div>
+
+      {/* Centered Invalid Word Popup (TR & EN, easy dismiss on mobile & desktop) */}
+      {invalidWordsPopup && (
+        <InvalidWordModal
+          language={gameState.language}
+          invalidWords={invalidWordsPopup}
+          onClose={() => setInvalidWordsPopup(null)}
+          onRecallAll={handleRecallAll}
+        />
+      )}
+
+      {/* Mobile Slide-Up Sheet for Kurallar / Harf Puanları / Geçmiş */}
+      {mobileSheet && (
+        <div
+          className="modal-backdrop mobile-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setMobileSheet(null)}
+        >
+          <div className="modal-card mobile-sheet-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                {mobileSheet === 'rules' && 'Nasıl Oynanır?'}
+                {mobileSheet === 'scores' && 'Harf Puanları (100 Taş)'}
+                {mobileSheet === 'history' && 'Skor & Son Hamleler'}
+              </h2>
+              <button
+                id="mobile-sheet-close-btn"
+                type="button"
+                className="modal-close"
+                aria-label="Kapat"
+                onClick={() => setMobileSheet(null)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {mobileSheet === 'rules' && (
+              <RulesAndScoresPanel activeLanguage={gameState.language} mode="rules" />
+            )}
+            {mobileSheet === 'scores' && (
+              <RulesAndScoresPanel activeLanguage={gameState.language} mode="scores" />
+            )}
+            {mobileSheet === 'history' && (
+              <Scoreboard
+                players={gameState.players}
+                currentPlayerIndex={gameState.currentPlayerIndex}
+                bagCount={gameState.bag.length}
+                turnNumber={gameState.turnNumber}
+                history={gameState.history}
+                startingDraw={gameState.startingDraw}
+              />
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Joker / BOŞ Harf Seçici Modal */}
       {pendingBlank && (
@@ -586,7 +733,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
             <div className="modal-header">
               <div>
                 <h2 id="joker-modal-title">BOŞ (Joker) Harf Seç</h2>
-                <p style={{ color: 'var(--ink-500)', fontWeight: 600, fontSize: '0.9rem' }}>
+                <p style={{ color: 'var(--ink-500)', fontSize: '0.9rem' }}>
                   Bu taş hangi harfin yerine geçsin? (Her karede 0 puan değerindedir.)
                 </p>
               </div>
@@ -596,7 +743,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 aria-label="İptal"
                 onClick={() => setPendingBlank(null)}
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
@@ -656,7 +803,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 aria-label="Kapat"
                 onClick={() => setInfoOpen(false)}
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
@@ -672,9 +819,9 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 aşağı yazılır; çapraz veya sağdan sola kabul edilmez.
               </p>
               <p>
-                <strong>3. İzin Verilmeyen Kelimeler:</strong> Özel isimler (hem özel hem cins isim
-                olan <em>Bahar</em> gibi kelimeler hariç), kısaltmalar (ör. <em>TDK</em>) ve kesme
-                işaretli kelimeler geçersizdir.
+                <strong>3. İzin Verilmeyen Kelimeler:</strong> Özel isimler (<em>Bahar</em> gibi
+                cins isim olanlar hariç), kısaltmalar (<em>TDK</em>) ve kesme işaretli kelimeler
+                geçersizdir.
               </p>
               <p>
                 <strong>4. Çarpanlar &amp; Bonus:</strong> Önce harf katları (<code>2H</code>,{' '}
@@ -683,9 +830,8 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 alır.
               </p>
               <p>
-                <strong>5. Oyun Sonu:</strong> Torba bitip bir oyuncu taşlarını bitirdiğinde ya da
-                herkes art arda 2 kez pas geçtiğinde oyun biter. Elinde taş kalanlardan puan düşülür;
-                taşlarını bitiren varsa bu puanların toplamı ona eklenir.
+                <strong>5. Oyun Sonu:</strong> Kalan taş puanları düşülür; taşlarını bitiren
+                oyuncu varsa diğerlerinin toplamı ona eklenir.
               </p>
             </div>
 

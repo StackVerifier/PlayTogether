@@ -1,6 +1,7 @@
-import { ArrowRight, Search, Users, X } from 'lucide-react';
+import { ArrowRight, Clock, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { GAME_CATALOG, GAME_CATEGORIES, type GameCatalogItem, type GameCategory } from '../data/games';
+import { GAME_CATALOG, GAME_CATEGORIES, type GameCategory } from '../data/games';
+import { GameIcon } from './GameIcon';
 import type { AppRoute } from './Navbar';
 
 interface LibraryPageProps {
@@ -11,7 +12,6 @@ interface LibraryPageProps {
 export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps) {
   const [selectedCategory, setSelectedCategory] = useState<GameCategory>('Tümü');
   const [query, setQuery] = useState(initialQuery);
-  const [previewGame, setPreviewGame] = useState<GameCatalogItem | null>(null);
 
   useEffect(() => {
     setQuery(initialQuery);
@@ -31,14 +31,6 @@ export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps)
     });
   }, [selectedCategory, query]);
 
-  const handlePlayClick = (game: GameCatalogItem) => {
-    if (game.playable) {
-      onNavigate('word-game');
-    } else {
-      setPreviewGame(game);
-    }
-  };
-
   return (
     <main className="main-content library-page">
       <div className="container">
@@ -47,12 +39,12 @@ export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps)
             <div>
               <h1 className="library-title">Oyun Kütüphanesi</h1>
               <p className="library-subtitle">
-                Favori oyununu seç, arkadaşlarınla hemen oyna!
+                Aktif oyunları hemen başlatabilir, yaklaşan oyunları takip edebilirsin.
               </p>
             </div>
 
             <div className="library-search-box" role="search">
-              <Search size={18} color="#8580a6" />
+              <Search size={18} color="#667080" />
               <input
                 id="library-search-input"
                 type="search"
@@ -104,99 +96,62 @@ export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps)
               <article
                 key={game.id}
                 id={`game-card-${game.id}`}
-                className={`game-card ${game.playable ? 'featured-playable' : ''}`}
+                className={`game-card ${game.playable ? 'featured-playable' : 'is-upcoming'}`}
               >
                 <div className="game-card-media">
                   <img src={game.image} alt={`${game.title} illüstrasyonu`} />
                   <span
                     className={`badge game-card-badge ${game.playable ? 'badge-live' : 'badge-soon'}`}
                   >
-                    {game.playable ? 'Oynamaya Hazır' : 'Yakında'}
+                    {game.playable ? 'Aktif' : 'Yakında'}
                   </span>
                 </div>
 
                 <div className="game-card-body">
-                  <h2 className="game-card-title">{game.title}</h2>
+                  <div className="game-card-title-row">
+                    <GameIcon
+                      icon={game.icon}
+                      bg={game.iconBg}
+                      color={game.iconColor}
+                      size="sm"
+                    />
+                    <h2 className="game-card-title">{game.title}</h2>
+                  </div>
+
                   <p className="game-card-meta">
                     {game.category} • {game.players}
                     {game.languages ? ` • ${game.languages}` : ''}
                   </p>
                   <p className="game-card-desc">{game.description}</p>
-                  <button
-                    id={`play-btn-${game.id}`}
-                    type="button"
-                    className={`btn game-card-cta ${game.playable ? 'btn-violet' : 'btn-soft'}`}
-                    onClick={() => handlePlayClick(game)}
-                  >
-                    Oyna
-                    <ArrowRight size={17} />
-                  </button>
+
+                  {game.playable ? (
+                    <button
+                      id={`play-btn-${game.id}`}
+                      type="button"
+                      className="btn btn-violet game-card-cta"
+                      onClick={() => onNavigate('word-game')}
+                    >
+                      Oyna
+                      <ArrowRight size={17} />
+                    </button>
+                  ) : (
+                    <button
+                      id={`play-btn-${game.id}`}
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="btn btn-disabled game-card-cta"
+                    >
+                      <Clock size={16} />
+                      Yakında
+                    </button>
+                  )}
                 </div>
               </article>
             ))}
           </section>
         )}
       </div>
-
-      {previewGame && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="preview-modal-title"
-          onClick={() => setPreviewGame(null)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2 id="preview-modal-title">{previewGame.title}</h2>
-              <button
-                type="button"
-                className="modal-close"
-                aria-label="Önizlemeyi kapat"
-                onClick={() => setPreviewGame(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="preview-modal-art">
-              <img src={previewGame.image} alt={previewGame.title} />
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <span className="badge badge-soon">Yakında Yayında</span>
-              <span className="badge badge-warm">
-                <Users size={12} /> {previewGame.players}
-              </span>
-            </div>
-
-            <p style={{ color: 'var(--ink-500)', fontWeight: 600, marginBottom: 20 }}>
-              {previewGame.description} Bu sürümün kapsamı kapsamında şu an <strong>Kelime Oyunu</strong> aktif olarak oynanabilir.
-            </p>
-
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setPreviewGame(null);
-                  onNavigate('word-game');
-                }}
-              >
-                Kelime Oyununu Oyna
-                <ArrowRight size={18} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-soft"
-                onClick={() => setPreviewGame(null)}
-              >
-                Kapat
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

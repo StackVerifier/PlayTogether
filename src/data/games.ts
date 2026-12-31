@@ -1,4 +1,5 @@
 export type GameCategory = 'Tümü' | 'Kelime' | 'Strateji' | 'Bulmaca';
+export type GameIconKey = 'word' | 'chess' | 'connect4' | 'sudoku';
 
 export interface GameCatalogItem {
   id: string;
@@ -9,6 +10,9 @@ export interface GameCatalogItem {
   players: string;
   languages?: string;
   image: string;
+  icon: GameIconKey;
+  iconBg: string;
+  iconColor: string;
   playable: boolean;
 }
 
@@ -21,10 +25,13 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     category: 'Kelime',
     tagline: 'Kelime gücünü göster!',
     description:
-      '2–4 oyunculu sıra tabanlı kelime rekabeti! Türkçe ve İngilizce sözlük desteği, kelime/harf çarpanları ve ayrı harf puan tablolarıyla oyna.',
+      '2–4 oyunculu sıra tabanlı kelime rekabeti. Türkçe ve İngilizce sözlük desteği, 15×15 çarpanlı tahta ve ayrı harf puan tabloları.',
     players: '2–4 Oyuncu',
     languages: 'Türkçe & English',
     image: '/images/card_word_game.jpg',
+    icon: 'word',
+    iconBg: '#E3F1EC',
+    iconColor: '#1E5B4C',
     playable: true,
   },
   {
@@ -36,6 +43,9 @@ export const GAME_CATALOG: GameCatalogItem[] = [
       'Klasik tahta stratejisi. Açılışlarını planla, rakibinin hamlelerini öngör ve şah mat ile galibiyete ulaş.',
     players: '2 Oyuncu',
     image: '/images/card_chess.jpg',
+    icon: 'chess',
+    iconBg: '#ECEAF9',
+    iconColor: '#352F7C',
     playable: false,
   },
   {
@@ -44,9 +54,12 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     category: 'Strateji',
     tagline: 'Stratejini kur!',
     description:
-      'Renkli taşları sırayla bırak, yatay, dikey veya çapraz olarak dört taşı aynı hizaya getiren ilk oyuncu ol.',
+      'Taşları sırayla bırak; yatay, dikey veya çapraz olarak dört taşı aynı hizaya getiren ilk oyuncu ol.',
     players: '2 Oyuncu',
     image: '/images/card_connect4.jpg',
+    icon: 'connect4',
+    iconBg: '#F9E6E9',
+    iconColor: '#9F3948',
     playable: false,
   },
   {
@@ -58,6 +71,9 @@ export const GAME_CATALOG: GameCatalogItem[] = [
       '9×9 ızgaradaki boş kareleri 1’den 9’a kadar rakamlarla satır, sütun ve blok tekrarı olmadan doldur.',
     players: '1–4 Oyuncu',
     image: '/images/card_sudoku.jpg',
+    icon: 'sudoku',
+    iconBg: '#E4EEF6',
+    iconColor: '#305D82',
     playable: false,
   },
 ];
