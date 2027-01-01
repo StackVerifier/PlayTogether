@@ -2,10 +2,21 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Transaction } from 'firebase-admin/firestore';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONTRACT_VERSION, type HealthResponse } from '../src/shared/roomContracts';
+import {
+  CONTRACT_VERSION,
+  type GuestSessionResponse,
+  type HealthResponse,
+} from '../src/shared/roomContracts';
+import {
+  createGuestToken,
+  generateGuestUid,
+  isGuestToken,
+  verifyGuestToken,
+} from './guestAuth';
 import { createRateLimiter } from './rateLimit';
 import {
   createRoomService,
@@ -40,6 +51,37 @@ const adminApp =
 const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
+let cachedGuestSecret: string | null = null;
+let guestSecretPromise: Promise<string> | null = null;
+
+async function getGuestSigningSecret(): Promise<string> {
+  if (cachedGuestSecret) return cachedGuestSecret;
+  if (guestSecretPromise) return guestSecretPromise;
+
+  guestSecretPromise = adminDb
+    .runTransaction(async (tx) => {
+      const ref = adminDb.collection('app_secrets').doc('guest_signing_key');
+      const snap = await tx.get(ref);
+      const existing = snap.exists ? (snap.data()?.secret as unknown) : null;
+      if (typeof existing === 'string' && existing.length >= 32) {
+        return existing;
+      }
+      const created = crypto.randomBytes(32).toString('hex');
+      tx.set(ref, { secret: created, createdAt: Date.now() });
+      return created;
+    })
+    .then((secret) => {
+      cachedGuestSecret = secret;
+      return secret;
+    })
+    .catch((err) => {
+      guestSecretPromise = null;
+      throw err;
+    });
+
+  return guestSecretPromise;
+}
+
 async function deleteSubcollectionInBatches(
   colRef: FirebaseFirestore.CollectionReference,
 ): Promise<void> {
@@ -71,7 +113,7 @@ function createFirestoreRepo(tx?: Transaction): RoomRepository {
     },
 
     async listPublicRooms(gameId?: string): Promise<RoomDoc[]> {
-      let q: FirebaseFirestore.Query = adminDb
+      const q: FirebaseFirestore.Query = adminDb
         .collection('rooms')
         .where('visibility', '==', 'public')
         .limit(50);
@@ -149,7 +191,7 @@ function createFirestoreRepo(tx?: Transaction): RoomRepository {
         .doc(roomId)
         .collection('messages')
         .orderBy('createdAt', 'asc')
-        .limit(100);
+        .limitToLast(100);
       const snap = tx ? await tx.get(q) : await q.get();
       return snap.docs.map((d) => d.data() as ChatMessageDoc);
     },
@@ -184,6 +226,7 @@ function createFirestoreRepo(tx?: Transaction): RoomRepository {
 const roomService = createRoomService(createFirestoreRepo());
 
 const limiters = {
+  guestSession: createRateLimiter({ windowMs: 60_000, maxRequests: 30 }),
   publicList: createRateLimiter({ windowMs: 60_000, maxRequests: 60 }),
   create: createRateLimiter({ windowMs: 60_000, maxRequests: 15 }),
   join: createRateLimiter({ windowMs: 60_000, maxRequests: 20 }),
@@ -219,19 +262,42 @@ function requireValidRoomId(raw: unknown): string {
   return roomId;
 }
 
+function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization ?? '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
-    const authHeader = req.headers.authorization ?? '';
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (!match) {
+    const token = extractBearerToken(req);
+    if (!token) {
       res.status(401).json({
         code: 'UNAUTHENTICATED',
-        message: 'Devam etmek için Google ile giriş yapmalısınız.',
+        message: 'Devam etmek için geçerli bir oturum gerekiyor.',
       });
       return;
     }
 
-    const decoded = await adminAuth.verifyIdToken(match[1]);
+    if (isGuestToken(token)) {
+      const secret = await getGuestSigningSecret();
+      const verified = verifyGuestToken(token, secret);
+      if (!verified) {
+        res.status(401).json({
+          code: 'INVALID_TOKEN',
+          message: 'Misafir oturumu doğrulanamadı. Lütfen sayfayı yenileyin.',
+        });
+        return;
+      }
+      req.caller = {
+        uid: verified.uid,
+        displayName: verified.displayName,
+      };
+      next();
+      return;
+    }
+
+    const decoded = await adminAuth.verifyIdToken(token);
     req.caller = {
       uid: decoded.uid,
       displayName: (decoded.name as string | undefined)?.trim() || 'Oyuncu',
@@ -241,7 +307,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     console.error('Auth verification failed:', err instanceof Error ? err.message : String(err));
     res.status(401).json({
       code: 'INVALID_TOKEN',
-      message: 'Oturum doğrulanamadı. Lütfen yeniden giriş yapın.',
+      message: 'Oturum doğrulanamadı. Lütfen yeniden deneyin.',
     });
   }
 }
@@ -273,6 +339,32 @@ app.get('/api/health', (_req: Request, res: Response) => {
   };
   res.json(payload);
 });
+
+app.post(
+  '/api/guest/session',
+  makeRateLimitMiddleware(limiters.guestSession),
+  async (req: Request, res: Response) => {
+    try {
+      const secret = await getGuestSigningSecret();
+      const existingToken = extractBearerToken(req);
+      const existing =
+        existingToken && isGuestToken(existingToken)
+          ? verifyGuestToken(existingToken, secret)
+          : null;
+
+      const requestedName =
+        typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 32) : '';
+      const uid = existing ? existing.uid : generateGuestUid();
+      const displayName = requestedName || existing?.displayName || 'Oyuncu';
+
+      const { token, expiresAt } = createGuestToken({ uid, displayName }, secret);
+      const payload: GuestSessionResponse = { uid, displayName, token, expiresAt };
+      res.json(payload);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
 
 app.get(
   '/api/rooms/public',
@@ -325,10 +417,127 @@ app.post(
 app.get('/api/rooms/:roomId/snapshot', requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
     const roomId = requireValidRoomId(req.params.roomId);
-    const result = await roomService.getRoomSnapshot(req.caller!, roomId);
+    const includeMessages =
+      req.query.includeMessages === '1' || req.query.includeMessages === 'true';
+    const result = await roomService.getRoomSnapshot(req.caller!, roomId, { includeMessages });
     res.json(result);
   } catch (err) {
     handleApiError(res, err);
+  }
+});
+
+app.get('/api/rooms/:roomId/stream', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    const uid = req.caller!.uid;
+    const roomRef = adminDb.collection('rooms').doc(roomId);
+    const initialSnap = await roomRef.get();
+    if (!initialSnap.exists) {
+      throw makeRoomError(404, 'ROOM_NOT_FOUND', 'Oda bulunamadı veya kapatılıp silinmiş.');
+    }
+    const initialRoom = initialSnap.data() as RoomDoc;
+    if (!initialRoom.memberIds.includes(uid)) {
+      throw makeRoomError(403, 'NOT_A_MEMBER', 'Bu odaya erişim yetkiniz yok.');
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    let closed = false;
+    const unsubs: (() => void)[] = [];
+    let pingTimer: NodeJS.Timeout | null = null;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      while (unsubs.length > 0) {
+        const fn = unsubs.pop();
+        try {
+          fn?.();
+        } catch {
+          // ignored
+        }
+      }
+    };
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    req.on('close', cleanup);
+    res.on('error', cleanup);
+
+    const unsubRoom = roomRef.onSnapshot(
+      (snap) => {
+        if (!snap.exists) {
+          sendEvent('room-deleted', { roomId });
+          cleanup();
+          if (!res.writableEnded) res.end();
+          return;
+        }
+        const data = snap.data() as RoomDoc;
+        if (!Array.isArray(data.memberIds) || !data.memberIds.includes(uid)) {
+          sendEvent('room-deleted', { roomId });
+          cleanup();
+          if (!res.writableEnded) res.end();
+          return;
+        }
+        sendEvent('room', { room: data, serverNow: Date.now() });
+      },
+      () => {
+        cleanup();
+        if (!res.writableEnded) res.end();
+      },
+    );
+    unsubs.push(unsubRoom);
+
+    const unsubRack = roomRef
+      .collection('racks')
+      .doc(uid)
+      .onSnapshot(
+        (snap) => {
+          const rack = snap.exists ? ((snap.data() as PlayerRackDoc).rack ?? []) : [];
+          sendEvent('rack', { rack });
+        },
+        () => {
+          // ignore transient rack listener errors
+        },
+      );
+    unsubs.push(unsubRack);
+
+    const unsubMessages = roomRef
+      .collection('messages')
+      .orderBy('createdAt', 'asc')
+      .limitToLast(100)
+      .onSnapshot(
+        (snap) => {
+          const messages = snap.docs.map((d) => d.data() as ChatMessageDoc);
+          sendEvent('messages', { messages });
+        },
+        () => {
+          // ignore transient messages listener errors
+        },
+      );
+    unsubs.push(unsubMessages);
+
+    pingTimer = setInterval(() => {
+      if (closed || res.writableEnded) return;
+      res.write(': ping\n\n');
+    }, 20_000);
+  } catch (err) {
+    if (!res.headersSent) {
+      handleApiError(res, err);
+    } else if (!res.writableEnded) {
+      res.end();
+    }
   }
 });
 

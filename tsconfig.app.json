@@ -23,5 +23,5 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src"],
-  "exclude": ["src/game/__tests__/rooms.test.ts"]
+  "exclude": ["src/game/__tests__/rooms.test.ts", "src/game/__tests__/guestAuth.test.ts"]
 }

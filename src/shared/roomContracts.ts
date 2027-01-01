@@ -118,6 +118,14 @@ export interface RoomSnapshotResponse {
   rack: Tile[];
   inviteToken: string | null;
   serverNow: number;
+  messages?: ChatMessageDoc[];
+}
+
+export interface GuestSessionResponse {
+  uid: string;
+  displayName: string;
+  token: string;
+  expiresAt: number;
 }
 
 export interface HealthResponse {

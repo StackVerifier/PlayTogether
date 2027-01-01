@@ -20,5 +20,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["server", "src/game/__tests__/rooms.test.ts"]
+  "include": ["server", "src/game/__tests__/rooms.test.ts", "src/game/__tests__/guestAuth.test.ts"]
 }

@@ -304,10 +304,18 @@ describe('roomService (Phase 0: contracts, invite security, public lobby, lifecy
     expect(racks.get(`${room.roomId}::u-host`)?.rack).toHaveLength(7);
     expect(racks.get(`${room.roomId}::u-guest`)?.rack).toHaveLength(7);
 
-    // Snapshot returns caller's own rack + serverNow
+    // Snapshot returns caller's own rack + serverNow (+ optional messages)
     const hostSnap = await svc.getRoomSnapshot(host, room.roomId);
     expect(hostSnap.rack).toHaveLength(7);
     expect(hostSnap.serverNow).toBeTypeOf('number');
+    expect(hostSnap.messages).toBeUndefined();
+
+    await svc.sendChatMessage(host, room.roomId, 'Merhaba!');
+    const hostSnapWithChat = await svc.getRoomSnapshot(host, room.roomId, {
+      includeMessages: true,
+    });
+    expect(hostSnapWithChat.messages).toHaveLength(1);
+    expect(hostSnapWithChat.messages?.[0].text).toBe('Merhaba!');
   });
 
   it('parses bare room codes, query strings, and full invite URLs safely', () => {

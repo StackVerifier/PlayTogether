@@ -36,14 +36,17 @@ import { useAuth } from '../../lib/authContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import {
   closeRoomApi,
+  getAuthBearerToken,
   getInviteApi,
   getRoomSnapshotApi,
   leaveRoomApi,
   roomActionApi,
   type ApiError,
+  type ChatMessageDoc,
   type PlayerRackDoc,
   type RoomDoc,
 } from '../../lib/roomApi';
+import { subscribeRoomStream } from '../../lib/roomStream';
 
 import { MiniChat } from '../rooms/MiniChat';
 import { GameBoard } from './GameBoard';
@@ -91,10 +94,11 @@ export function WordGamePage({
   initialInviteToken,
   onExitToLobby,
 }: WordGamePageProps) {
-  const { user } = useAuth();
+  const { user, firebaseUser } = useAuth();
 
   const [room, setRoom] = useState<RoomDoc>(initialRoom);
   const [myRack, setMyRack] = useState<Tile[]>([]);
+  const [streamMessages, setStreamMessages] = useState<ChatMessageDoc[]>([]);
   const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
   const [roomDeleted, setRoomDeleted] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
@@ -119,6 +123,7 @@ export function WordGamePage({
     initialRoom.turnDurationSec > 0 ? initialRoom.turnDurationSec : null,
   );
   const timeoutSentKeyRef = useRef<string | null>(null);
+  const streamOpenRef = useRef(false);
 
   const markRoomClosed = useCallback(() => {
     clearStoredActiveRoom();
@@ -127,13 +132,16 @@ export function WordGamePage({
 
   const probeRoom = useCallback(async (): Promise<'ok' | 'room-closed'> => {
     try {
-      const snap = await getRoomSnapshotApi(room.roomId);
+      const snap = await getRoomSnapshotApi(room.roomId, { includeMessages: !firebaseUser });
       setRoom(snap.room);
       if (snap.room.status !== 'waiting') {
         setMyRack(snap.rack);
       }
       if (snap.inviteToken) {
         setInviteToken(snap.inviteToken);
+      }
+      if (snap.messages) {
+        setStreamMessages(snap.messages);
       }
       setServerOffsetMs(snap.serverNow - Date.now());
       return 'ok';
@@ -145,16 +153,16 @@ export function WordGamePage({
       }
       throw err;
     }
-  }, [room.roomId, markRoomClosed]);
+  }, [room.roomId, firebaseUser, markRoomClosed]);
 
   const connection = useRoomConnection({
     enabled: Boolean(user && room.roomId && !roomDeleted),
     probe: probeRoom,
   });
 
-  // Realtime room subscription (gated by auth.currentUser)
+  // Realtime room subscription: direct Firestore onSnapshot for Google users
   useEffect(() => {
-    if (!user || !room.roomId || roomDeleted) return;
+    if (!firebaseUser || !room.roomId || roomDeleted) return;
 
     const unsub = onSnapshot(
       doc(db, 'rooms', room.roomId),
@@ -168,7 +176,6 @@ export function WordGamePage({
       },
       (err) => {
         if ((err as { code?: string })?.code === 'permission-denied') {
-          // Verify whether room was deleted or access was revoked without flashing a red error
           void probeRoom().catch(() => {
             // transient error handled by useRoomConnection backoff
           });
@@ -183,19 +190,19 @@ export function WordGamePage({
     );
 
     return () => unsub();
-  }, [user, room.roomId, roomDeleted, markRoomClosed, probeRoom]);
+  }, [firebaseUser, room.roomId, roomDeleted, markRoomClosed, probeRoom]);
 
   const isHost = Boolean(user && room.hostUid === user.uid);
   const isMember = Boolean(user && room.memberIds.includes(user.uid));
 
-  // Private per-player rack subscription (only the authenticated owning member can read it)
+  // Private per-player rack subscription (direct Firestore for Google users)
   useEffect(() => {
-    if (!user || !isMember || !room.roomId || room.status === 'waiting' || roomDeleted) {
+    if (!firebaseUser || !isMember || !room.roomId || room.status === 'waiting' || roomDeleted) {
       return;
     }
 
     const unsub = onSnapshot(
-      doc(db, 'rooms', room.roomId, 'racks', user.uid),
+      doc(db, 'rooms', room.roomId, 'racks', firebaseUser.uid),
       (snap) => {
         if (!snap.exists()) {
           setMyRack([]);
@@ -209,7 +216,11 @@ export function WordGamePage({
           return;
         }
         try {
-          handleFirestoreError(err, OperationType.GET, `rooms/${room.roomId}/racks/${user.uid}`);
+          handleFirestoreError(
+            err,
+            OperationType.GET,
+            `rooms/${room.roomId}/racks/${firebaseUser.uid}`,
+          );
         } catch {
           setMyRack([]);
         }
@@ -217,7 +228,52 @@ export function WordGamePage({
     );
 
     return () => unsub();
-  }, [user, isMember, room.roomId, room.status, roomDeleted]);
+  }, [firebaseUser, isMember, room.roomId, room.status, roomDeleted]);
+
+  // Authenticated SSE real-time stream (+ 3s fallback polling if stream disconnects) for cached guest users
+  useEffect(() => {
+    if (!user || firebaseUser || !room.roomId || roomDeleted) {
+      streamOpenRef.current = false;
+      return;
+    }
+
+    const unsubscribe = subscribeRoomStream(room.roomId, {
+      getToken: () => getAuthBearerToken(),
+      onOpen: () => {
+        streamOpenRef.current = true;
+      },
+      onRoom: (nextRoom, serverNow) => {
+        setRoom(nextRoom);
+        setServerOffsetMs(serverNow - Date.now());
+      },
+      onRack: (nextRack) => {
+        setMyRack(nextRack);
+      },
+      onMessages: (nextMessages) => {
+        setStreamMessages(nextMessages);
+      },
+      onRoomDeleted: () => {
+        streamOpenRef.current = false;
+        markRoomClosed();
+      },
+      onError: () => {
+        streamOpenRef.current = false;
+      },
+    });
+
+    const fallbackPollId = window.setInterval(() => {
+      if (streamOpenRef.current || document.visibilityState !== 'visible') return;
+      void probeRoom().catch(() => {
+        // retry on next tick
+      });
+    }, 3_000);
+
+    return () => {
+      streamOpenRef.current = false;
+      window.clearInterval(fallbackPollId);
+      unsubscribe();
+    };
+  }, [user, firebaseUser, room.roomId, roomDeleted, markRoomClosed, probeRoom]);
 
   // Fetch invite token for private room members if missing
   useEffect(() => {
@@ -932,7 +988,11 @@ export function WordGamePage({
                 </div>
               </section>
 
-              <MiniChat roomId={room.roomId} isMember={isMember} />
+              <MiniChat
+  roomId={room.roomId}
+  isMember={isMember}
+  externalMessages={firebaseUser ? undefined : streamMessages}
+/>
             </div>
           ) : (
             <>
@@ -1075,7 +1135,11 @@ export function WordGamePage({
                   </div>
 
                   {desktopSideTab === 'chat' && (
-                    <MiniChat roomId={room.roomId} isMember={isMember} />
+                    <MiniChat
+  roomId={room.roomId}
+  isMember={isMember}
+  externalMessages={firebaseUser ? undefined : streamMessages}
+/>
                   )}
                   {desktopSideTab === 'rules' && (
                     <RulesAndScoresPanel activeLanguage={gameState.language} mode="rules" />
@@ -1126,7 +1190,11 @@ export function WordGamePage({
               </button>
             </div>
 
-            {mobileSheet === 'chat' && <MiniChat roomId={room.roomId} isMember={isMember} />}
+            {mobileSheet === 'chat' && <MiniChat
+  roomId={room.roomId}
+  isMember={isMember}
+  externalMessages={firebaseUser ? undefined : streamMessages}
+/>}
             {mobileSheet === 'rules' && (
               <RulesAndScoresPanel activeLanguage={gameState.language} mode="rules" />
             )}

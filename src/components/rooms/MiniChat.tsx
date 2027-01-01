@@ -8,6 +8,7 @@ import { sendChatMessageApi, type ChatMessageDoc } from '../../lib/roomApi';
 interface MiniChatProps {
   roomId: string;
   isMember: boolean;
+  externalMessages?: ChatMessageDoc[];
 }
 
 function formatTime(epochMs: number): string {
@@ -21,17 +22,20 @@ function formatTime(epochMs: number): string {
   }
 }
 
-export function MiniChat({ roomId, isMember }: MiniChatProps) {
+export function MiniChat({ roomId, isMember, externalMessages }: MiniChatProps) {
   const { user } = useAuth();
-  const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
+  const [firestoreMessages, setFirestoreMessages] = useState<ChatMessageDoc[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
+  const messages = externalMessages !== undefined ? externalMessages : firestoreMessages;
+
   useEffect(() => {
+    if (externalMessages !== undefined) return;
     if (!user || !isMember || !roomId) {
-      setMessages([]);
+      setFirestoreMessages([]);
       return;
     }
 
@@ -45,12 +49,12 @@ export function MiniChat({ roomId, isMember }: MiniChatProps) {
       q,
       (snap) => {
         const list = snap.docs.map((d) => d.data() as ChatMessageDoc);
-        setMessages(list);
+        setFirestoreMessages(list);
         setError(null);
       },
       (err) => {
         if ((err as { code?: string })?.code === 'permission-denied') {
-          setMessages([]);
+          setFirestoreMessages([]);
           return;
         }
         try {
@@ -62,7 +66,7 @@ export function MiniChat({ roomId, isMember }: MiniChatProps) {
     );
 
     return () => unsub();
-  }, [user, isMember, roomId]);
+  }, [user, isMember, roomId, externalMessages]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });

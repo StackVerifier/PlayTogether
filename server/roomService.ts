@@ -470,7 +470,11 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
       return result;
     },
 
-    async getRoomSnapshot(caller: CallerIdentity, roomId: string): Promise<RoomSnapshotResponse> {
+    async getRoomSnapshot(
+      caller: CallerIdentity,
+      roomId: string,
+      options?: { includeMessages?: boolean },
+    ): Promise<RoomSnapshotResponse> {
       const now = nowFn();
       const room = await repo.getRoom(roomId);
       if (!room) {
@@ -484,9 +488,10 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
         throw makeRoomError(403, 'NOT_A_MEMBER', 'Bu odaya erişim yetkiniz yok.');
       }
 
-      const [rackDoc, secret] = await Promise.all([
+      const [rackDoc, secret, messages] = await Promise.all([
         room.status === 'waiting' ? Promise.resolve(null) : repo.getPlayerRack(roomId, caller.uid),
         room.visibility === 'private' ? repo.getSecret(roomId) : Promise.resolve(null),
+        options?.includeMessages ? repo.listMessages(roomId) : Promise.resolve(undefined),
       ]);
 
       return {
@@ -494,6 +499,7 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
         rack: rackDoc?.rack ?? [],
         inviteToken: secret?.inviteToken ?? null,
         serverNow: now,
+        ...(messages !== undefined ? { messages } : {}),
       };
     },
 

@@ -26,11 +26,10 @@ Hedefimiz, aynı saf oyun motorunu koruyarak farklı cihazlardaki **2–4 oyuncu
 
 ## 4. Kimlik, Oturum ve Konuk Oyuncu UX Kararı
 
-- **Mevcut model:** Firebase Auth **Google ile Giriş** (`signInWithPopup`) + sunucu tarafında `adminAuth.verifyIdToken(...)`.
-- **Kullanıcı akışı iyileştirmeleri:**
-  1. **Giriş duvarı olmadan keşif:** Ziyaretçiler giriş yapmadan da `GET /api/rooms/public` üzerinden yalnızca anonimleştirilmiş açık oda özetlerini (UID, oyuncu adı ve oyun durumu içermeyen) görebilir. "Katıl" veya "Oda Kur" tıklandığında tek tıkla giriş yapılır ve işlem kesintisiz sürer.
-  2. **İsteğe bağlı oyun içi takma ad:** Oyuncular Google tam adını göstermek yerine `Oyun İçi Adın` alanından en fazla 32 karakterlik bir takma ad seçebilir.
-  3. **Gelecekteki konuk (Anonymous Auth) genişleme yolu:** Sunucu kontratı `uid` + `displayName` soyutlamasına dayanır; ileride Firebase Anonymous Auth açıldığında API ve oda kontratları değişmeden konuk oyuncular desteklenebilir.
+- **Varsayılan model (sıfır giriş engeli):** Sunucu imzalı **Misafir Oturumu** (`POST /api/guest/session` → HMAC-SHA256 imzalı `gt.*` token, tarayıcı `localStorage` önbelleğinde 30 gün saklanır). Kullanıcı Google hesabıyla giriş yapmak zorunda kalmadan **tek tıkla oda kurabilir, davet linkiyle katılabilir ve mini sohbeti kullanabilir**.
+- **İsteğe bağlı Google ile Giriş:** Navbar'daki Google düğmesi üzerinden isteğe bağlı olarak kullanılabilir; Google oturumu açıldığında sunucu `adminAuth.verifyIdToken(...)` ile doğrular ve istemci doğrudan Firestore `onSnapshot` dinleyicilerini kullanır.
+- **Misafir gerçek zamanlı senkronizasyonu:** Misafir oturumlarında `firestore.rules` gevşetilmez. Bunun yerine istemci `GET /api/rooms/:roomId/stream` (kimliği doğrulanmış SSE akışı) üzerinden oda, kendi özel taş rafı ve mini sohbet güncellemelerini anlık alır; akış kesilirse `/api/rooms/:roomId/snapshot?includeMessages=1` ile 3 saniyelik yedek yoklama devreye girer.
+- **Vercel uyumluluğu:** `vercel.json` içindeki `/api/:path*` rewrite kuralı tüm API/SSE isteklerini Cloud Run sunucusuna yönlendirir; bu nedenle Vercel önizleme veya özel alan adlarında `auth/unauthorized-domain` hatası yaşanmaz.
 - **Özel oda güvenliği:** Özel odalar 192-bit kriptografik `inviteToken` üretir. Sunucu `room_secrets/{roomId}` içinde SHA-256 özetini tutar ve katılımda `crypto.timingSafeEqual` ile doğrular. Geçerli davet bağlantısı olmayan istekler `403 INVITE_REQUIRED` alır.
 
 ## 5. Mimari Diyagram
@@ -38,19 +37,19 @@ Hedefimiz, aynı saf oyun motorunu koruyarak farklı cihazlardaki **2–4 oyuncu
 ```mermaid
 flowchart LR
     Client["React + Vite İstemci"]
-    Auth["Firebase Auth (Google)"]
+    Auth["Firebase Auth (İsteğe bağlı Google)"]
     API["Express Sunucu (Cloud Run)"]
     Engine["Saf Oyun Motoru (src/game/)"]
     DB[("Firestore Enterprise")]
 
-    Client -->|"1. Google ile giriş"| Auth
-    Auth -->|"ID Token"| Client
-    Client -->|"2. REST Komut + Bearer Token"| API
-    Client -->|"3. Açık oda özeti (girişsiz)"| API
-    API -->|"verifyIdToken"| Auth
+    Client -->|"1a. Misafir oturumu (localStorage)"| API
+    Client -->|"1b. İsteğe bağlı Google girişi"| Auth
+    Client -->|"2. REST Komut + Bearer (gt.* / ID Token)"| API
+    API -->|"verifyGuestToken / verifyIdToken"| Auth
     API -->|"Hamle doğrulama & puanlama"| Engine
     API -->|"Atomik transaction (version + commandId)"| DB
-    DB -->|"4. onSnapshot (rooms / kendi rafı / chat)"| Client
+    API -->|"3a. SSE akışı (misafir: room/rack/chat)"| Client
+    DB -->|"3b. onSnapshot (Google kullanıcısı)"| Client
 ```
 
 ## 6. Veri Modeli, Gizlilik Ayrımı ve Paylaşılan Sözleşmeler

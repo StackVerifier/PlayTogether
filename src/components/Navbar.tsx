@@ -25,7 +25,7 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
     setMenuOpen(false);
   };
 
-  const displayName = user?.displayName || user?.email?.split('@')[0] || 'Oyuncu';
+  const displayName = user?.displayName || 'Oyuncu';
   const initials = displayName.slice(0, 2).toLocaleUpperCase('tr-TR');
 
   return (
@@ -91,11 +91,16 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
               ) : (
                 <span className="nav-user-avatar">{initials}</span>
               )}
-              <span className="nav-user-name">{displayName}</span>
+              <span className="nav-user-name">
+                {displayName}
+                {user.isGuest && (
+                  <small style={{ marginLeft: 5, opacity: 0.7, fontWeight: 600 }}>(Misafir)</small>
+                )}
+              </span>
               <button
                 id="nav-logout-btn"
                 type="button"
-                aria-label="Çıkış yap"
+                aria-label={user.isGuest ? 'Misafir oturumunu sıfırla' : 'Çıkış yap'}
                 onClick={logout}
                 style={{ display: 'grid', placeItems: 'center', padding: 4, color: 'var(--ink-500)' }}
               >
@@ -106,11 +111,11 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
             <button
               id="nav-signin-btn"
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-soft btn-sm"
               onClick={signInWithGoogle}
             >
               <LogIn size={16} />
-              Giriş Yap
+              Google
             </button>
           )}
 

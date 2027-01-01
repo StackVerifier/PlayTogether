@@ -5,7 +5,6 @@ import {
   Globe2,
   KeyRound,
   Lock,
-  LogIn,
   Plus,
   RefreshCw,
   Users,
@@ -69,7 +68,7 @@ export function RoomLobby({
   onClearInitialInvite,
   onEnterRoom,
 }: RoomLobbyProps) {
-  const { user, loading, authError, showBrowserFallback, signInWithGoogle, ensureSignedIn } =
+  const { user, firebaseUser, loading, authError, showBrowserFallback, ensureSignedIn } =
     useAuth();
   const gameMeta = GAME_CATALOG.find((g) => g.id === gameId) ?? GAME_CATALOG[0];
 
@@ -90,7 +89,7 @@ export function RoomLobby({
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Prefill nickname from Google display name once if user hasn't picked one yet
+  // Prefill nickname from active identity once if user hasn't picked one yet
   useEffect(() => {
     if (!user?.displayName || nickname.trim()) return;
     setNickname(user.displayName.slice(0, 32));
@@ -114,13 +113,13 @@ export function RoomLobby({
     }
   }, [gameMeta.id]);
 
-  // Browse public rooms without login wall (sanitized summaries), upgrade to live onSnapshot once signed in
+  // Browse public rooms without login wall (sanitized summaries), upgrade to live onSnapshot if signed in with Google
   useEffect(() => {
     if (loading) return;
 
-    if (!user) {
+    if (!firebaseUser) {
       fetchGuestPublicRooms();
-      const id = window.setInterval(fetchGuestPublicRooms, 15_000);
+      const id = window.setInterval(fetchGuestPublicRooms, 6_000);
       return () => window.clearInterval(id);
     }
 
@@ -148,7 +147,9 @@ export function RoomLobby({
             updatedAt: r.updatedAt,
           })),
         );
-        setMemberRoomIds(new Set(docs.filter((r) => r.memberIds.includes(user.uid)).map((r) => r.roomId)));
+        setMemberRoomIds(
+          new Set(docs.filter((r) => r.memberIds.includes(firebaseUser.uid)).map((r) => r.roomId)),
+        );
         setRoomsLoading(false);
       },
       (err) => {
@@ -162,21 +163,23 @@ export function RoomLobby({
     );
 
     return () => unsub();
-  }, [user, loading, gameMeta.id, fetchGuestPublicRooms]);
+  }, [firebaseUser, loading, gameMeta.id, fetchGuestPublicRooms]);
 
-  // Handle invite deep-link (?room=...&invite=...) or sessionStorage reconnect automatically once signed in
+  // Handle invite deep-link (?room=...&invite=...) or sessionStorage reconnect seamlessly without login popup
   useEffect(() => {
-    if (!initialInvite || !user || loading) return;
+    if (!initialInvite || loading) return;
 
     let cancelled = false;
     (async () => {
       setJoiningId(initialInvite.roomId);
       setError(null);
       try {
+        const identity = await ensureSignedIn(nickname.trim() || undefined);
+        if (!identity || cancelled) return;
         const res = await joinRoomApi(
           initialInvite.roomId,
           initialInvite.inviteToken,
-          nickname.trim() || undefined,
+          nickname.trim() || identity.displayName,
         );
         if (!cancelled) {
           onClearInitialInvite();
@@ -199,15 +202,15 @@ export function RoomLobby({
     return () => {
       cancelled = true;
     };
-  }, [initialInvite, user, loading, nickname, onClearInitialInvite, onEnterRoom]);
+  }, [initialInvite, loading, nickname, ensureSignedIn, onClearInitialInvite, onEnterRoom]);
 
   const handleCreateRoom = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      const signedIn = await ensureSignedIn();
-      if (!signedIn) return;
+      const identity = await ensureSignedIn(nickname.trim() || undefined);
+      if (!identity) return;
 
       const res = await createRoomApi({
         gameId: gameMeta.id,
@@ -216,7 +219,7 @@ export function RoomLobby({
         maxPlayers,
         language,
         turnDurationSec,
-        displayName: nickname.trim() || undefined,
+        displayName: nickname.trim() || identity.displayName,
       });
       onEnterRoom(res.room, res.inviteToken);
     } catch (err) {
@@ -230,9 +233,9 @@ export function RoomLobby({
     setError(null);
     setJoiningId(roomId);
     try {
-      const signedIn = await ensureSignedIn();
-      if (!signedIn) return;
-      const res = await joinRoomApi(roomId, null, nickname.trim() || undefined);
+      const identity = await ensureSignedIn(nickname.trim() || undefined);
+      if (!identity) return;
+      const res = await joinRoomApi(roomId, null, nickname.trim() || identity.displayName);
       onEnterRoom(res.room, res.inviteToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Odaya katılınamadı.');
@@ -252,9 +255,13 @@ export function RoomLobby({
 
     setJoinCodeBusy(true);
     try {
-      const signedIn = await ensureSignedIn();
-      if (!signedIn) return;
-      const res = await joinRoomApi(parsed.roomId, parsed.inviteToken, nickname.trim() || undefined);
+      const identity = await ensureSignedIn(nickname.trim() || undefined);
+      if (!identity) return;
+      const res = await joinRoomApi(
+        parsed.roomId,
+        parsed.inviteToken,
+        nickname.trim() || identity.displayName,
+      );
       setJoinCodeInput('');
       onEnterRoom(res.room, res.inviteToken);
     } catch (err) {
@@ -273,34 +280,12 @@ export function RoomLobby({
             <div>
               <h1 className="rooms-title">{gameMeta.title} — Odalar</h1>
               <p className="rooms-subtitle">
-                Özel davet linkli veya herkese açık oda kur; oyun kapanınca oda verisi tamamen silinir.
+                Giriş yapmadan hemen oda kurabilirsin; kimliğin tarayıcı önbelleğinde saklanır, oyun
+                kapanınca oda verisi tamamen silinir.
               </p>
             </div>
           </div>
-
-          {!user && !loading && (
-            <button
-              id="lobby-google-signin-btn"
-              type="button"
-              className="btn btn-primary"
-              onClick={signInWithGoogle}
-            >
-              <LogIn size={17} />
-              Google ile Giriş Yap
-            </button>
-          )}
         </div>
-
-        {initialInvite && !user && (
-          <div className="game-banner reconnecting" style={{ margin: '0 0 16px' }} role="status">
-            <span className="game-banner-content">
-              <Lock size={17} />
-              <span>
-                Bir odaya davet edildin! Katılmak için lütfen <strong>Google ile Giriş Yap</strong>.
-              </span>
-            </span>
-          </div>
-        )}
 
         {(error || authError) && (
           <div className="game-banner error" style={{ margin: '0 0 16px' }} role="alert">

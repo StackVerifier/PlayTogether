@@ -5,16 +5,38 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { GuestSessionResponse } from '../shared/roomContracts';
 import { auth } from './firebase';
+import {
+  clearCachedGuestSession,
+  ensureGuestSession,
+  loadCachedGuestSession,
+} from './guestSession';
+
+export interface PlayerIdentity {
+  uid: string;
+  displayName: string;
+  isGuest: boolean;
+  photoURL: string | null;
+}
 
 interface AuthContextValue {
-  user: User | null;
+  user: PlayerIdentity | null;
+  firebaseUser: User | null;
   loading: boolean;
   authError: string | null;
   showBrowserFallback: boolean;
-  signInWithGoogle: () => Promise<User | null>;
-  ensureSignedIn: () => Promise<User | null>;
+  signInWithGoogle: () => Promise<PlayerIdentity | null>;
+  ensureSignedIn: (preferredDisplayName?: string) => Promise<PlayerIdentity | null>;
   logout: () => Promise<void>;
   clearAuthError: () => void;
 }
@@ -28,8 +50,29 @@ const FALLBACK_CODES = new Set([
   'auth/unauthorized-domain',
 ]);
 
+function toGoogleIdentity(fbUser: User): PlayerIdentity {
+  return {
+    uid: fbUser.uid,
+    displayName: fbUser.displayName?.trim() || 'Oyuncu',
+    isGuest: false,
+    photoURL: fbUser.photoURL ?? null,
+  };
+}
+
+function toGuestIdentity(session: GuestSessionResponse): PlayerIdentity {
+  return {
+    uid: session.uid,
+    displayName: session.displayName,
+    isGuest: true,
+    photoURL: null,
+  };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [guestSession, setGuestSession] = useState<GuestSessionResponse | null>(() =>
+    loadCachedGuestSession(),
+  );
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showBrowserFallback, setShowBrowserFallback] = useState(false);
@@ -43,13 +86,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const unsub = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
+      setFirebaseUser(nextUser);
       setLoading(false);
     });
     return () => unsub();
   }, []);
 
-  const signInWithGoogle = useCallback(async (): Promise<User | null> => {
+  const user = useMemo<PlayerIdentity | null>(() => {
+    if (firebaseUser) return toGoogleIdentity(firebaseUser);
+    if (guestSession) return toGuestIdentity(guestSession);
+    return null;
+  }, [firebaseUser, guestSession]);
+
+  const signInWithGoogle = useCallback(async (): Promise<PlayerIdentity | null> => {
     setAuthError(null);
     setShowBrowserFallback(false);
 
@@ -63,31 +112,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
     try {
       const result = await signInWithPopup(auth, new GoogleAuthProvider());
-      return result.user;
+      return toGoogleIdentity(result.user);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code ?? '';
       if (isEmbedded || FALLBACK_CODES.has(code)) {
         setShowBrowserFallback(true);
         setAuthError(
           code === 'auth/unauthorized-domain'
-            ? 'Bu alan adı giriş için yetkilendirilmemiş. Lütfen uygulamayı tarayıcıda açın.'
-            : 'Giriş penceresi engellendi veya kapatıldı. Yeni sekmede açarak giriş yapabilirsiniz.',
+            ? 'Bu alan adında Google girişi kapalı; misafir olarak giriş yapmadan oynayabilirsin.'
+            : 'Giriş penceresi engellendi. Misafir olarak giriş yapmadan hemen oynayabilirsin.',
         );
       } else {
-        setAuthError('Google ile giriş yapılamadı. Lütfen tekrar deneyin.');
+        setAuthError('Google ile giriş yapılamadı. Misafir olarak devam edebilirsin.');
       }
       return null;
     }
   }, []);
 
-  const ensureSignedIn = useCallback(async (): Promise<User | null> => {
-    if (auth.currentUser) return auth.currentUser;
-    return signInWithGoogle();
-  }, [signInWithGoogle]);
+  // Zero-friction: never opens a Google popup; uses Firebase user if already signed in, else cached guest session
+  const ensureSignedIn = useCallback(
+    async (preferredDisplayName?: string): Promise<PlayerIdentity | null> => {
+      setAuthError(null);
+      if (auth.currentUser) {
+        return toGoogleIdentity(auth.currentUser);
+      }
+      const session = await ensureGuestSession(preferredDisplayName);
+      setGuestSession(session);
+      return toGuestIdentity(session);
+    },
+    [],
+  );
 
   const logout = useCallback(async () => {
     setAuthError(null);
-    await signOut(auth);
+    if (auth.currentUser) {
+      await signOut(auth);
+      return;
+    }
+    clearCachedGuestSession();
+    setGuestSession(null);
   }, []);
 
   const clearAuthError = useCallback(() => {
@@ -99,6 +162,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        firebaseUser,
         loading,
         authError,
         showBrowserFallback,
