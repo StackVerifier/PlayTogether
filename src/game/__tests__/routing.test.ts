@@ -7,6 +7,7 @@ describe('appRouting (clean URLs, invite privacy & predictable navigation)', () 
     expect(routeToUrl('library')).toBe('/library');
     expect(routeToUrl('rooms')).toBe('/rooms');
     expect(routeToUrl('sudoku')).toBe('/sudoku');
+    expect(routeToUrl('connect4')).toBe('/connect4');
     expect(routeToUrl('word-game', 'r_abc123')).toBe('/?room=r_abc123');
     expect(routeToUrl('word-game', 'r_abc123')).not.toContain('invite=');
     expect(routeToUrl('word-game', null)).toBe('/rooms');
@@ -32,10 +33,14 @@ describe('appRouting (clean URLs, invite privacy & predictable navigation)', () 
     });
   });
 
-  it('stays on /sudoku, /library, /rooms, or / when user navigated out of an active room', () => {
+  it('stays on /sudoku, /connect4, /library, /rooms, or / when user navigated out of an active room', () => {
     const storedAway = { roomId: 'r_test1', inviteToken: 'storedSecret', inRoom: false };
     expect(parseInitialRouteState('/sudoku', '', storedAway)).toEqual({
       route: 'sudoku',
+      initialInvite: null,
+    });
+    expect(parseInitialRouteState('/connect4', '', storedAway)).toEqual({
+      route: 'connect4',
       initialInvite: null,
     });
     expect(parseInitialRouteState('/library', '', storedAway)).toEqual({

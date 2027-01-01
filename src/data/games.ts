@@ -54,13 +54,13 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     category: 'Strateji',
     tagline: 'Stratejini kur!',
     description:
-      'Taşları sırayla bırak; yatay, dikey veya çapraz olarak dört taşı aynı hizaya getiren ilk oyuncu ol.',
-    players: '2 Oyuncu',
+      '4 seviyeli Negamax yapay zekâ, aynı cihazda 2 oyuncu, PopOut modu, 8 taktik bulmaca ve 3 tahta temasıyla klasik 7×6 4 Taş deneyimi.',
+    players: '1–2 Oyuncu • YZ & Bulmaca',
     image: '/images/card_connect4.jpg',
     icon: 'connect4',
     iconBg: '#F9E6E9',
     iconColor: '#9F3948',
-    playable: false,
+    playable: true,
   },
   {
     id: 'sudoku',

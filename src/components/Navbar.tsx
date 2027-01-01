@@ -76,7 +76,7 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           <button
             id="nav-library-btn"
             type="button"
-            className={`nav-link ${route === 'library' || route === 'sudoku' ? 'active' : ''}`}
+            className={`nav-link ${route === 'library' || route === 'sudoku' || route === 'connect4' ? 'active' : ''}`}
             onClick={() => handleLink('library')}
           >
             Oyun Kütüphanesi
