@@ -3,8 +3,10 @@ import {
   ChevronLeft,
   Clock,
   Eraser,
+  GraduationCap,
   Info,
   Lightbulb,
+  LogOut,
   Pause,
   PencilLine,
   Play,
@@ -35,9 +37,11 @@ import type {
   SudokuProgress,
 } from '../../sudoku/types';
 import { SudokuBoard } from './SudokuBoard';
+import { SudokuTutorialModal } from './SudokuTutorialModal';
 
 interface SudokuPageProps {
   onExitToLibrary: () => void;
+  onExitToHome: () => void;
 }
 
 interface HistorySnapshot {
@@ -74,7 +78,7 @@ function createSessionForLevel(level: number): SudokuActiveSession {
   };
 }
 
-export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
+export function SudokuPage({ onExitToLibrary, onExitToHome }: SudokuPageProps) {
   const [progress, setProgress] = useState<SudokuProgress>(() => loadSudokuProgress());
   const [session, setSession] = useState<SudokuActiveSession>(() => {
     const initial = loadSudokuProgress();
@@ -89,6 +93,12 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
   const [hint, setHint] = useState<SudokuHint | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [levelPickerOpen, setLevelPickerOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(() => {
+    const initial = loadSudokuProgress();
+    return !initial.tutorialSeen && initial.totalSolved === 0;
+  });
+  const [restartModalOpen, setRestartModalOpen] = useState(false);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
   const [victoryInfo, setVictoryInfo] = useState<{
     level: number;
     stars: number;
@@ -103,6 +113,13 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
   const conflicts = useMemo(() => findConflicts(session.board), [session.board]);
   const gameOver = session.mistakes >= config.maxMistakes && !victoryInfo;
   const remainingHints = Math.max(0, config.maxHints - session.hintsUsed);
+  const anyModalOpen =
+    rulesOpen || levelPickerOpen || tutorialOpen || restartModalOpen || exitModalOpen;
+
+  const markTutorialSeen = useCallback(() => {
+    setTutorialOpen(false);
+    setProgress((prev) => (prev.tutorialSeen ? prev : { ...prev, tutorialSeen: true }));
+  }, []);
 
   const digitCounts = useMemo(() => {
     const counts = Array<number>(10).fill(0);
@@ -143,12 +160,12 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
 
   // Timer tick when actively playing
   useEffect(() => {
-    if (paused || rulesOpen || levelPickerOpen || Boolean(victoryInfo) || gameOver) return;
+    if (paused || anyModalOpen || Boolean(victoryInfo) || gameOver) return;
     const id = window.setInterval(() => {
       setSession((prev) => ({ ...prev, elapsedSec: prev.elapsedSec + 1 }));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [paused, rulesOpen, levelPickerOpen, victoryInfo, gameOver]);
+  }, [paused, anyModalOpen, victoryInfo, gameOver]);
 
   const startLevel = useCallback((level: number, regenerate = true) => {
     setPaused(false);
@@ -157,6 +174,7 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
     setHistory([]);
     setVictoryInfo(null);
     setLevelPickerOpen(false);
+    setRestartModalOpen(false);
     setSession((prev) => {
       if (!regenerate && prev.level === level) {
         return {
@@ -335,7 +353,7 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (rulesOpen || levelPickerOpen || Boolean(victoryInfo)) return;
+      if (anyModalOpen || Boolean(victoryInfo)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
@@ -375,8 +393,7 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    rulesOpen,
-    levelPickerOpen,
+    anyModalOpen,
     victoryInfo,
     selected,
     handleUndo,
@@ -401,8 +418,8 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
                 id="sudoku-back-btn"
                 type="button"
                 className="topbar-icon-btn"
-                onClick={onExitToLibrary}
-                aria-label="Oyun kütüphanesine dön"
+                onClick={() => setExitModalOpen(true)}
+                aria-label="Oyundan çık"
               >
                 <ChevronLeft size={21} />
               </button>
@@ -449,6 +466,17 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
               </button>
 
               <button
+                id="sudoku-tutorial-btn"
+                type="button"
+                className="sudoku-topbar-text-btn"
+                onClick={() => setTutorialOpen(true)}
+                aria-label="Oynanış öğreticisi"
+              >
+                <GraduationCap size={16} />
+                <span>Öğretici</span>
+              </button>
+
+              <button
                 id="sudoku-rules-btn"
                 type="button"
                 className="topbar-icon-btn"
@@ -456,6 +484,17 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
                 aria-label="Kurallar ve zorluk seviyeleri"
               >
                 <Info size={18} />
+              </button>
+
+              <button
+                id="sudoku-exit-btn"
+                type="button"
+                className="sudoku-topbar-text-btn is-exit"
+                onClick={() => setExitModalOpen(true)}
+                aria-label="Oyundan çık"
+              >
+                <LogOut size={15} />
+                <span>Oyundan Çık</span>
               </button>
             </div>
           </header>
@@ -557,12 +596,13 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
                   <span>İpucu ({remainingHints})</span>
                 </button>
                 <button
+                  id="sudoku-restart-btn"
                   type="button"
                   className="sudoku-action-btn"
-                  onClick={() => startLevel(session.level, false)}
+                  onClick={() => setRestartModalOpen(true)}
                 >
                   <RotateCcw size={18} />
-                  <span>Sıfırla</span>
+                  <span>Yeniden Başla</span>
                 </button>
               </div>
 
@@ -592,6 +632,25 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
                 <span>Çözülen: <strong>{progress.totalSolved}</strong></span>
                 <span>Seri: <strong>{progress.streak}</strong></span>
                 <span>En Yüksek: <strong>Bölüm {progress.highestUnlockedLevel}</strong></span>
+              </div>
+
+              <div className="sudoku-footer-actions">
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => setRestartModalOpen(true)}
+                >
+                  <RotateCcw size={15} />
+                  Yeniden Başla
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => setExitModalOpen(true)}
+                >
+                  <LogOut size={15} />
+                  Oyundan Çık
+                </button>
               </div>
             </div>
           </div>
@@ -826,6 +885,113 @@ export function SudokuPage({ onExitToLibrary }: SudokuPageProps) {
             >
               Oyuna Dön
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Step-by-Step Tutorial Modal */}
+      <SudokuTutorialModal
+        open={tutorialOpen}
+        onClose={markTutorialSeen}
+        onComplete={markTutorialSeen}
+      />
+
+      {/* Restart Modal */}
+      {restartModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sudoku-restart-title"
+          onClick={() => setRestartModalOpen(false)}
+        >
+          <div className="modal-card sudoku-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h2 id="sudoku-restart-title" style={{ fontSize: '1.28rem', marginBottom: 8 }}>
+              Bölüm {session.level} — Yeniden Başla
+            </h2>
+            <p style={{ color: 'var(--ink-500)', marginBottom: 16, fontSize: '0.9rem' }}>
+              Mevcut tahtayı temizleyip baştan çözmek mi, yoksa bu bölüm için yeni bir bulmaca
+              üretmek mi istersin?
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                id="sudoku-restart-same-btn"
+                type="button"
+                className="btn btn-primary"
+                onClick={() => startLevel(session.level, false)}
+              >
+                <RotateCcw size={16} />
+                Aynı Tahtayı Baştan Başlat
+              </button>
+              <button
+                id="sudoku-restart-new-btn"
+                type="button"
+                className="btn btn-violet"
+                onClick={() => startLevel(session.level, true)}
+              >
+                Bu Bölüm İçin Yeni Bulmaca
+              </button>
+              <button
+                type="button"
+                className="btn btn-soft"
+                onClick={() => setRestartModalOpen(false)}
+              >
+                Vazgeç
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exit Game Confirmation Modal */}
+      {exitModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sudoku-exit-title"
+          onClick={() => setExitModalOpen(false)}
+        >
+          <div className="modal-card sudoku-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h2 id="sudoku-exit-title" style={{ fontSize: '1.28rem', marginBottom: 8 }}>
+              Sudoku’dan Çıkmak İstiyor musun?
+            </h2>
+            <p style={{ color: 'var(--ink-500)', marginBottom: 16, fontSize: '0.9rem' }}>
+              Bölüm {session.level} ilerlemen otomatik olarak kaydedildi; daha sonra kaldığın yerden
+              devam edebilirsin.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                id="sudoku-exit-stay-btn"
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setExitModalOpen(false)}
+              >
+                Oyunda Kal
+              </button>
+              <button
+                id="sudoku-exit-library-btn"
+                type="button"
+                className="btn btn-soft"
+                onClick={() => {
+                  setExitModalOpen(false);
+                  onExitToLibrary();
+                }}
+              >
+                Kütüphaneye Dön
+              </button>
+              <button
+                id="sudoku-exit-home-btn"
+                type="button"
+                className="btn btn-soft"
+                onClick={() => {
+                  setExitModalOpen(false);
+                  onExitToHome();
+                }}
+              >
+                Ana Sayfaya Dön
+              </button>
+            </div>
           </div>
         </div>
       )}

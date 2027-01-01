@@ -1,3 +1,4 @@
+import { ArrowRight, LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
@@ -7,63 +8,35 @@ import { Navbar, type AppRoute } from './components/Navbar';
 import { RoomLobby } from './components/rooms/RoomLobby';
 import { SudokuPage } from './components/sudoku/SudokuPage';
 import { WordGamePage } from './components/word-game/WordGamePage';
+import {
+  clearStoredActiveRoom,
+  loadStoredActiveRoom,
+  parseInitialRouteState,
+  routeToUrl,
+  setStoredActiveRoomInRoom,
+  storeActiveRoom,
+} from './lib/appRouting';
 import { AuthProvider } from './lib/authContext';
-import type { RoomDoc } from './lib/roomApi';
+import { forgetRoomToken } from './lib/guestSession';
+import { leaveRoomApi, type RoomDoc } from './lib/roomApi';
 
-const ACTIVE_ROOM_STORAGE_KEY = 'playtogether_active_room';
-
-export function clearStoredActiveRoom(): void {
-  try {
-    window.sessionStorage.removeItem(ACTIVE_ROOM_STORAGE_KEY);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function storeActiveRoom(roomId: string, inviteToken: string | null): void {
-  try {
-    window.sessionStorage.setItem(
-      ACTIVE_ROOM_STORAGE_KEY,
-      JSON.stringify({ roomId, inviteToken }),
-    );
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function readInitialInvite(): { roomId: string; inviteToken: string | null } | null {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const roomId = params.get('room')?.trim();
-    if (roomId) {
-      return {
-        roomId,
-        inviteToken: params.get('invite')?.trim() || null,
-      };
-    }
-
-    const raw = window.sessionStorage.getItem(ACTIVE_ROOM_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { roomId?: unknown; inviteToken?: unknown };
-    if (typeof parsed.roomId === 'string' && parsed.roomId.trim()) {
-      return {
-        roomId: parsed.roomId.trim(),
-        inviteToken: typeof parsed.inviteToken === 'string' ? parsed.inviteToken.trim() || null : null,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+export { clearStoredActiveRoom };
 
 export function App() {
-  const [initialInvite, setInitialInvite] = useState(readInitialInvite);
-  const [route, setRoute] = useState<AppRoute>(() => (initialInvite ? 'rooms' : 'home'));
+  const [initialState] = useState(() =>
+    parseInitialRouteState(
+      window.location.pathname,
+      window.location.search,
+      loadStoredActiveRoom(),
+    ),
+  );
+  const [initialInvite, setInitialInvite] = useState(initialState.initialInvite);
+  const [route, setRoute] = useState<AppRoute>(initialState.route);
   const [libraryQuery, setLibraryQuery] = useState('');
   const [activeGameId, setActiveGameId] = useState('word-game');
   const [activeRoom, setActiveRoom] = useState<RoomDoc | null>(null);
   const [activeInviteToken, setActiveInviteToken] = useState<string | null>(null);
+  const [leavingActiveRoom, setLeavingActiveRoom] = useState(false);
 
   const handleNavigate = (nextRoute: AppRoute, searchQuery?: string) => {
     if (typeof searchQuery === 'string') {
@@ -71,12 +44,19 @@ export function App() {
     } else if (nextRoute !== 'library') {
       setLibraryQuery('');
     }
-    if (nextRoute === 'word-game' && !activeRoom) {
+
+    // "Hemen Başla" and game CTAs always go predictably to Rooms lobby;
+    // returning to an existing active room is explicit via the Active Room bar.
+    const resolvedRoute: AppRoute = nextRoute === 'word-game' ? 'rooms' : nextRoute;
+    if (resolvedRoute === 'rooms') {
       setActiveGameId('word-game');
-      setRoute('rooms');
-    } else {
-      setRoute(nextRoute);
     }
+
+    if (activeRoom) {
+      setStoredActiveRoomInRoom(false);
+    }
+    window.history.replaceState({}, '', routeToUrl(resolvedRoute));
+    setRoute(resolvedRoute);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -84,20 +64,43 @@ export function App() {
     setActiveRoom(room);
     setActiveInviteToken(inviteToken);
     setActiveGameId(room.gameId);
-    storeActiveRoom(room.roomId, room.visibility === 'private' ? inviteToken : null);
-    const nextUrl =
-      room.visibility === 'private' && inviteToken
-        ? `/?room=${encodeURIComponent(room.roomId)}&invite=${encodeURIComponent(inviteToken)}`
-        : `/?room=${encodeURIComponent(room.roomId)}`;
-    window.history.replaceState({}, '', nextUrl);
+    setInitialInvite(null);
+    storeActiveRoom(room.roomId, room.visibility === 'private' ? inviteToken : null, true);
+    // Keep secret invite token out of the address bar (it stays in sessionStorage & copy button)
+    window.history.replaceState({}, '', routeToUrl('word-game', room.roomId));
     setRoute('word-game');
+  };
+
+  const handleReturnToActiveRoom = () => {
+    if (!activeRoom) return;
+    setStoredActiveRoomInRoom(true);
+    window.history.replaceState({}, '', routeToUrl('word-game', activeRoom.roomId));
+    setRoute('word-game');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLeaveActiveRoomFromBanner = async () => {
+    if (!activeRoom || leavingActiveRoom) return;
+    const roomId = activeRoom.roomId;
+    setLeavingActiveRoom(true);
+    try {
+      await leaveRoomApi(roomId);
+    } catch {
+      // still clear local state cleanly
+    } finally {
+      forgetRoomToken(roomId);
+      setActiveRoom(null);
+      setActiveInviteToken(null);
+      clearStoredActiveRoom();
+      setLeavingActiveRoom(false);
+    }
   };
 
   const handleExitRoom = () => {
     setActiveRoom(null);
     setActiveInviteToken(null);
     clearStoredActiveRoom();
-    window.history.replaceState({}, '', '/');
+    window.history.replaceState({}, '', routeToUrl('rooms'));
     setRoute('rooms');
   };
 
@@ -106,6 +109,47 @@ export function App() {
       <AuthProvider>
         <div className="app-shell">
           <Navbar route={route} onNavigate={handleNavigate} />
+
+          {activeRoom && route !== 'word-game' && (
+            <div className="active-room-bar" role="region" aria-label="Aktif oda çubuğu">
+              <div className="container active-room-bar-inner">
+                <div className="active-room-bar-info">
+                  <span className="status-dot" aria-hidden="true" />
+                  <span>
+                    Aktif odan devam ediyor:{' '}
+                    <strong>{activeRoom.title}</strong>
+                  </span>
+                  <span
+                    className={`badge ${activeRoom.status === 'waiting' ? 'badge-warm' : 'badge-live'}`}
+                  >
+                    {activeRoom.status === 'waiting' ? 'Bekliyor' : 'Oyunda'}
+                  </span>
+                </div>
+
+                <div className="active-room-bar-actions">
+                  <button
+                    id="active-room-return-btn"
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleReturnToActiveRoom}
+                  >
+                    Odaya Dön
+                    <ArrowRight size={15} />
+                  </button>
+                  <button
+                    id="active-room-leave-btn"
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    disabled={leavingActiveRoom}
+                    onClick={handleLeaveActiveRoomFromBanner}
+                  >
+                    <LogOut size={14} />
+                    {leavingActiveRoom ? 'Ayrılınıyor...' : 'Odadan Ayrıl'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {route === 'home' && <HomePage onNavigate={handleNavigate} />}
           {route === 'library' && (
@@ -118,7 +162,7 @@ export function App() {
               onClearInitialInvite={() => {
                 setInitialInvite(null);
                 clearStoredActiveRoom();
-                window.history.replaceState({}, '', '/');
+                window.history.replaceState({}, '', routeToUrl('rooms'));
               }}
               onEnterRoom={handleEnterRoom}
             />
@@ -131,7 +175,10 @@ export function App() {
             />
           )}
           {route === 'sudoku' && (
-            <SudokuPage onExitToLibrary={() => handleNavigate('library')} />
+            <SudokuPage
+              onExitToLibrary={() => handleNavigate('library')}
+              onExitToHome={() => handleNavigate('home')}
+            />
           )}
 
           <Footer onNavigate={handleNavigate} />

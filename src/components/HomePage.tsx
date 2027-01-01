@@ -40,7 +40,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   id="hero-start-btn"
                   type="button"
                   className="btn btn-primary btn-lg"
-                  onClick={() => onNavigate('word-game')}
+                  onClick={() => onNavigate('rooms')}
                 >
                   Hemen Başla
                   <ArrowRight size={19} />
@@ -90,7 +90,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     aria-disabled={!game.playable}
                     className={`popular-item ${!game.playable ? 'is-disabled' : ''}`}
                     onClick={() => {
-                      if (game.playable) onNavigate(game.id === 'sudoku' ? 'sudoku' : 'word-game');
+                      if (game.playable) onNavigate(game.id === 'sudoku' ? 'sudoku' : 'rooms');
                     }}
                   >
                     <GameIcon
@@ -178,7 +178,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   id="spotlight-play-btn"
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => onNavigate('word-game')}
+                  onClick={() => onNavigate('rooms')}
                 >
                   Kelime Oyununu Başlat
                   <ArrowRight size={18} />

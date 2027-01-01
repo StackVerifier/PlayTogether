@@ -8,6 +8,7 @@ export function createDefaultProgress(): SudokuProgress {
     currentLevel: 1,
     totalSolved: 0,
     streak: 0,
+    tutorialSeen: false,
     records: {},
     activeSession: null,
   };
@@ -68,6 +69,7 @@ export function loadSudokuProgress(): SudokuProgress {
         typeof parsed.streak === 'number' && parsed.streak >= 0
           ? Math.floor(parsed.streak)
           : 0,
+      tutorialSeen: Boolean(parsed.tutorialSeen),
       records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
       activeSession: isValidSession(parsed.activeSession) ? parsed.activeSession : null,
     };

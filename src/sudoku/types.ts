@@ -101,6 +101,7 @@ export interface SudokuProgress {
   currentLevel: number;
   totalSolved: number;
   streak: number;
+  tutorialSeen: boolean;
   records: Record<number, SudokuLevelRecord>;
   activeSession: SudokuActiveSession | null;
 }

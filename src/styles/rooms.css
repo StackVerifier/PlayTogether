@@ -662,3 +662,52 @@
     flex: 1;
   }
 }
+
+/* Persistent Active Room Return Bar */
+.active-room-bar {
+  background: var(--violet-100);
+  border-bottom: 1px solid var(--violet-200);
+  padding: 9px 0;
+}
+
+.active-room-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.active-room-bar-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--ink-900);
+  flex-wrap: wrap;
+}
+
+.active-room-bar-info .status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1f8a5b;
+  flex-shrink: 0;
+}
+
+.active-room-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 520px) {
+  .active-room-bar-actions {
+    width: 100%;
+  }
+
+  .active-room-bar-actions .btn {
+    flex: 1;
+  }
+}

@@ -1,9 +1,10 @@
 import { Gamepad2, LogIn, LogOut, Menu, Pencil, Search, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../lib/authContext';
+import type { AppRoute } from '../lib/appRouting';
 import { PlayerProfileModal } from './PlayerProfileModal';
 
-export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game' | 'sudoku';
+export type { AppRoute };
 
 interface NavbarProps {
   route: AppRoute;

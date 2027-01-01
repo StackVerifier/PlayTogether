@@ -591,3 +591,252 @@
     font-size: 0.66rem;
   }
 }
+
+/* Explicit Topbar Text Buttons (Öğretici / Oyundan Çık) */
+.sudoku-topbar-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  color: var(--ink-700);
+  font-size: 0.8rem;
+  font-weight: 700;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.sudoku-topbar-text-btn:hover {
+  border-color: var(--violet-500);
+  background: var(--violet-100);
+  color: var(--violet-700);
+}
+
+.sudoku-topbar-text-btn.is-exit {
+  color: #a63232;
+}
+
+.sudoku-topbar-text-btn.is-exit:hover {
+  border-color: #e6b3b3;
+  background: #fdecec;
+  color: #912424;
+}
+
+.sudoku-footer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Interactive Step-by-Step Tutorial Modal */
+.sudoku-tutorial-card {
+  max-width: 500px;
+  width: 100%;
+  padding: 22px;
+}
+
+.sudoku-tutorial-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.sudoku-tutorial-dot {
+  height: 5px;
+  flex: 1;
+  border-radius: 99px;
+  background: #e4e7ee;
+  transition: background-color 0.18s ease;
+}
+
+.sudoku-tutorial-dot.active {
+  background: var(--violet-500);
+}
+
+.sudoku-tutorial-dot.done {
+  background: #78b39a;
+}
+
+.sudoku-tutorial-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.sudoku-tutorial-text {
+  font-size: 0.92rem;
+  color: var(--ink-700);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.sudoku-practice-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  justify-content: center;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+}
+
+.sudoku-mini-box {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(3, 44px);
+  border: 2px solid #3c4252;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.sudoku-mini-cell {
+  display: grid;
+  place-items: center;
+  border: 0.5px solid #d5dbe4;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #1f2735;
+}
+
+.sudoku-mini-cell.is-target {
+  background: var(--violet-100);
+  color: var(--violet-700);
+}
+
+.sudoku-mini-cell.is-solved {
+  background: #e3f1ec;
+  color: #1e5b4c;
+}
+
+.sudoku-practice-side {
+  flex: 1;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sudoku-practice-choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.sudoku-practice-btn {
+  min-height: 46px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-subtle);
+  background: #ffffff;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--ink-900);
+}
+
+.sudoku-practice-btn:hover {
+  border-color: var(--violet-500);
+}
+
+.sudoku-practice-btn.is-correct {
+  background: #e3f1ec;
+  border-color: #2c7d6a;
+  color: #1e5b4c;
+}
+
+.sudoku-practice-btn.is-wrong {
+  background: #fdecec;
+  border-color: #d9534f;
+  color: #a63232;
+}
+
+.sudoku-practice-feedback {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-500);
+  line-height: 1.4;
+}
+
+.sudoku-practice-feedback .ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #1e5b4c;
+  font-weight: 700;
+}
+
+.sudoku-practice-feedback .warn {
+  color: #a63232;
+  font-weight: 600;
+}
+
+.sudoku-tutorial-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sudoku-tutorial-info-box {
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.sudoku-tutorial-info-box strong {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--ink-900);
+  margin-bottom: 4px;
+}
+
+.sudoku-tutorial-info-box p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-500);
+  line-height: 1.45;
+}
+
+.sudoku-tutorial-inline-demo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sudoku-demo-note-cell {
+  display: grid;
+  grid-template-columns: repeat(3, 18px);
+  grid-template-rows: repeat(3, 18px);
+  border: 2px solid var(--violet-500);
+  border-radius: 6px;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.sudoku-demo-note-cell span {
+  display: grid;
+  place-items: center;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--violet-700);
+}
+
+.sudoku-tutorial-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .sudoku-topbar-text-btn span {
+    display: none;
+  }
+}
