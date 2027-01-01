@@ -1,7 +1,8 @@
-import { Gamepad2, Menu, Search, X } from 'lucide-react';
+import { Gamepad2, LogIn, LogOut, Menu, Search, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { useAuth } from '../lib/authContext';
 
-export type AppRoute = 'home' | 'library' | 'word-game';
+export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game';
 
 interface NavbarProps {
   route: AppRoute;
@@ -9,6 +10,7 @@ interface NavbarProps {
 }
 
 export function Navbar({ route, onNavigate }: NavbarProps) {
+  const { user, signInWithGoogle, logout } = useAuth();
   const [searchValue, setSearchValue] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -23,6 +25,9 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
     setMenuOpen(false);
   };
 
+  const displayName = user?.displayName || user?.email?.split('@')[0] || 'Oyuncu';
+  const initials = displayName.slice(0, 2).toLocaleUpperCase('tr-TR');
+
   return (
     <header className="navbar">
       <div className="container navbar-inner">
@@ -34,7 +39,7 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           aria-label="PlayTogether Ana Sayfa"
         >
           <span className="brand-badge">
-            <Gamepad2 size={24} strokeWidth={2.4} />
+            <Gamepad2 size={22} strokeWidth={2.4} />
           </span>
           <span>PlayTogether</span>
         </button>
@@ -57,18 +62,18 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
             Oyun Kütüphanesi
           </button>
           <button
-            id="nav-word-game-btn"
+            id="nav-rooms-btn"
             type="button"
-            className={`nav-link ${route === 'word-game' ? 'active' : ''}`}
-            onClick={() => handleLink('word-game')}
+            className={`nav-link ${route === 'rooms' || route === 'word-game' ? 'active' : ''}`}
+            onClick={() => handleLink('rooms')}
           >
-            Kelime Oyunu
+            Odalar
           </button>
         </nav>
 
         <div className="nav-actions">
           <form className="nav-search" onSubmit={handleSearch} role="search">
-            <Search size={16} color="#8580a6" />
+            <Search size={16} color="var(--ink-400)" />
             <input
               id="nav-search-input"
               type="search"
@@ -79,14 +84,35 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
             />
           </form>
 
-          <button
-            id="nav-play-cta"
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => handleLink('word-game')}
-          >
-            Oyna
-          </button>
+          {user ? (
+            <div className="nav-auth-chip">
+              {user.photoURL ? (
+                <img src={user.photoURL} alt="" className="nav-user-avatar" />
+              ) : (
+                <span className="nav-user-avatar">{initials}</span>
+              )}
+              <span className="nav-user-name">{displayName}</span>
+              <button
+                id="nav-logout-btn"
+                type="button"
+                aria-label="Çıkış yap"
+                onClick={logout}
+                style={{ display: 'grid', placeItems: 'center', padding: 4, color: 'var(--ink-500)' }}
+              >
+                <LogOut size={16} />
+              </button>
+            </div>
+          ) : (
+            <button
+              id="nav-signin-btn"
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={signInWithGoogle}
+            >
+              <LogIn size={16} />
+              Giriş Yap
+            </button>
+          )}
 
           <button
             id="nav-mobile-toggle"
@@ -119,13 +145,13 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           </button>
           <button
             type="button"
-            className={`nav-link ${route === 'word-game' ? 'active' : ''}`}
-            onClick={() => handleLink('word-game')}
+            className={`nav-link ${route === 'rooms' || route === 'word-game' ? 'active' : ''}`}
+            onClick={() => handleLink('rooms')}
           >
-            Kelime Oyunu
+            Odalar
           </button>
           <form className="nav-search" onSubmit={handleSearch} role="search">
-            <Search size={16} color="#8580a6" />
+            <Search size={16} color="var(--ink-400)" />
             <input
               type="search"
               placeholder="Oyun ara..."

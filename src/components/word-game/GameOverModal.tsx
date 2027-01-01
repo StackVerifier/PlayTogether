@@ -1,4 +1,4 @@
-import { Crown, Home, RotateCcw, Trophy } from 'lucide-react';
+import { Crown, Trash2, Trophy } from 'lucide-react';
 import type { GameState } from '../../game/types';
 
 interface GameOverModalProps {
@@ -19,23 +19,23 @@ export function GameOverModal({ state, onPlayAgain, onBackToLibrary }: GameOverM
       <div className="modal-card" style={{ textAlign: 'center' }}>
         <div
           style={{
-            width: 64,
-            height: 64,
+            width: 60,
+            height: 60,
             borderRadius: '50%',
-            background: 'linear-gradient(135deg, #FDE047 0%, #FB923C 100%)',
+            background: 'var(--amber-100)',
+            border: '2px solid var(--amber-500)',
             display: 'grid',
             placeItems: 'center',
             margin: '0 auto 14px',
-            boxShadow: '0 8px 20px rgba(251, 146, 60, 0.36)',
           }}
         >
-          <Trophy size={32} color="#1E1B4B" />
+          <Trophy size={30} color="var(--amber-700)" />
         </div>
 
-        <h2 id="gameover-title" style={{ fontSize: '1.7rem', marginBottom: 6 }}>
+        <h2 id="gameover-title" style={{ fontSize: '1.6rem', marginBottom: 6 }}>
           {winners.length > 1 ? 'Berabere Bitti!' : `Tebrikler, ${winners[0]?.name}!`}
         </h2>
-        <p style={{ color: 'var(--ink-500)', fontWeight: 600 }}>
+        <p style={{ color: 'var(--ink-500)' }}>
           {winners.length > 1
             ? `${winners.map((w) => w.name).join(' ve ')} zirveyi paylaştı!`
             : 'Harika kelimelerle oyunu birinci tamamladın.'}
@@ -55,10 +55,17 @@ export function GameOverModal({ state, onPlayAgain, onBackToLibrary }: GameOverM
                 <span className="player-meta" style={{ textAlign: 'left' }}>
                   <span className="player-name">
                     {player.name}
-                    {isWinner && <Crown size={15} color="#B45309" fill="#FCD34D" />}
+                    {isWinner && <Crown size={15} color="#7A4B12" fill="#F3DFB6" />}
                   </span>
                   {adj && (
-                    <span style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: adj.delta >= 0 ? 'var(--success-ink)' : 'var(--danger-ink)' }}>
+                    <span
+                      style={{
+                        display: 'block',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        color: adj.delta >= 0 ? 'var(--success-ink)' : 'var(--danger-ink)',
+                      }}
+                    >
                       {adj.delta > 0
                         ? `Bitirme bonusu: +${adj.delta} kalan taş puanı`
                         : adj.delta < 0
@@ -74,20 +81,23 @@ export function GameOverModal({ state, onPlayAgain, onBackToLibrary }: GameOverM
         </div>
 
         {bestMove && (
-          <div className="scoring-example" style={{ marginBottom: 20 }}>
+          <div className="scoring-example" style={{ marginBottom: 18 }}>
             En yüksek hamle: <strong>{bestMove.playerName}</strong> —{' '}
             {bestMove.words?.join(', ')} (+{bestMove.score} puan)
           </div>
         )}
 
+        <p style={{ fontSize: '0.8rem', color: 'var(--ink-500)', marginBottom: 14 }}>
+          Odayı kapattığında oda ve mini sohbet verileri tamamen silinir.
+        </p>
+
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-primary" onClick={onPlayAgain}>
-            <RotateCcw size={17} />
-            Tekrar Oyna
+            <Trash2 size={16} />
+            Odayı Kapat ve Odalara Dön
           </button>
           <button type="button" className="btn btn-soft" onClick={onBackToLibrary}>
-            <Home size={17} />
-            Kütüphaneye Dön
+            Çıkış Yap
           </button>
         </div>
       </div>

@@ -166,10 +166,10 @@ export const LANGUAGE_LABELS: Record<Language, string> = {
 };
 
 export const DEFAULT_PLAYER_PRESETS = [
-  { name: 'Ayşe', avatar: 'AY', color: '#8B5CF6' },
-  { name: 'Mehmet', avatar: 'ME', color: '#0EA5E9' },
-  { name: 'Zeynep', avatar: 'ZE', color: '#EC4899' },
-  { name: 'Can', avatar: 'CA', color: '#10B981' },
+  { name: 'Oyuncu 1', avatar: 'O1', color: '#4E47A8' },
+  { name: 'Oyuncu 2', avatar: 'O2', color: '#4277A1' },
+  { name: 'Oyuncu 3', avatar: 'O3', color: '#BE4E5D' },
+  { name: 'Oyuncu 4', avatar: 'O4', color: '#2C7D6A' },
 ];
 
 export const MULTIPLIER_LABELS: Record<

@@ -16,13 +16,6 @@ interface HomePageProps {
   onNavigate: (route: AppRoute) => void;
 }
 
-const AVATAR_BADGES = [
-  { initials: 'AY', bg: '#4E47A8' },
-  { initials: 'ME', bg: '#4277A1' },
-  { initials: 'ZE', bg: '#BE4E5D' },
-  { initials: 'CA', bg: '#2C7D6A' },
-];
-
 export function HomePage({ onNavigate }: HomePageProps) {
   const wordGame = GAME_CATALOG[0];
 
@@ -63,16 +56,11 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </div>
 
               <div className="hero-social-proof">
-                <div className="avatar-stack" aria-hidden="true">
-                  {AVATAR_BADGES.map((a) => (
-                    <span key={a.initials} className="avatar-dot" style={{ background: a.bg }}>
-                      {a.initials}
-                    </span>
-                  ))}
-                </div>
                 <div className="social-proof-text">
-                  100.000+ oyuncu
-                  <span className="social-proof-sub">aramıza katıldı</span>
+                  Özel davet linkli veya herkese açık odalar
+                  <span className="social-proof-sub">
+                    Oda içi mini sohbet • Oyun kapanınca oda verileri silinir
+                  </span>
                 </div>
               </div>
             </div>

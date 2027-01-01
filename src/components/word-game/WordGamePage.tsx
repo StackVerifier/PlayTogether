@@ -1,51 +1,58 @@
+import { doc, onSnapshot } from 'firebase/firestore';
 import {
   AlertTriangle,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronLeft,
   Clock,
+  Copy,
   Globe2,
   History,
   Info,
+  Lock,
+  LogOut,
+  MessageSquare,
   Package,
+  Play,
   RefreshCw,
   Settings,
+  Share2,
   Table2,
+  Trash2,
   Users,
-  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ALPHABET_ORDER,
-  BINGO_BONUS,
-  DEFAULT_PLAYER_PRESETS,
-  LANGUAGE_LABELS,
-} from '../../game/config';
+import { ALPHABET_ORDER, BINGO_BONUS, LANGUAGE_LABELS } from '../../game/config';
 import { useConnectionManager } from '../../game/connection';
 import { getDefaultDictionary } from '../../game/dictionary';
-import {
-  createGame,
-  handleTurnTimeout,
-  passTurn,
-  playMove,
-  shufflePlayerRack,
-  swapTiles,
-} from '../../game/engine';
 import { calculateMoveScore } from '../../game/scoring';
-import { clearGameState, loadGameState, saveGameState } from '../../game/storage';
-import type { GameState, Language, PlacedTile, PlayerSetupInput, Tile } from '../../game/types';
+import type { PlacedTile, Tile } from '../../game/types';
 import { validateMove } from '../../game/validation';
+import { useAuth } from '../../lib/authContext';
+import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import {
+  closeRoomApi,
+  getInviteApi,
+  leaveRoomApi,
+  roomActionApi,
+  type ApiError,
+  type PlayerRackDoc,
+  type RoomDoc,
+} from '../../lib/roomApi';
+import { MiniChat } from '../rooms/MiniChat';
 import { GameBoard } from './GameBoard';
 import { GameOverModal } from './GameOverModal';
-import { GameSetupModal } from './GameSetupModal';
 import { InvalidWordModal } from './InvalidWordModal';
 import { RulesAndScoresPanel } from './RulesAndScoresPanel';
 import { Scoreboard } from './Scoreboard';
 
 interface WordGamePageProps {
-  onBack: () => void;
+  initialRoom: RoomDoc;
+  initialInviteToken: string | null;
+  onExitToLobby: () => void;
 }
 
 interface FeedbackBanner {
@@ -59,7 +66,8 @@ interface PendingBlankPlacement {
   col: number;
 }
 
-type MobileSheet = 'rules' | 'scores' | 'history' | null;
+type MobileSheet = 'rules' | 'scores' | 'history' | 'chat' | null;
+type DesktopSideTab = 'rules' | 'scores' | 'chat';
 
 function formatTimer(seconds: number): string {
   const safe = Math.max(0, seconds);
@@ -68,66 +76,161 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function WordGamePage({ onBack }: WordGamePageProps) {
+export function WordGamePage({
+  initialRoom,
+  initialInviteToken,
+  onExitToLobby,
+}: WordGamePageProps) {
+  const { user } = useAuth();
   const connection = useConnectionManager();
 
-  const [savedSnapshot] = useState(() => loadGameState());
-  const [gameState, setGameState] = useState<GameState>(() =>
-    createGame({
-      language: 'tr',
-      players: DEFAULT_PLAYER_PRESETS.slice(0, 4).map((p, i) => ({
-        id: `player-${i + 1}`,
-        name: p.name,
-        color: p.color,
-      })),
-    }),
-  );
-  const [setupOpen, setSetupOpen] = useState(true);
+  const [room, setRoom] = useState<RoomDoc>(initialRoom);
+  const [myRack, setMyRack] = useState<Tile[]>([]);
+  const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
+  const [roomDeleted, setRoomDeleted] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [busy, setBusy] = useState(false);
+
   const [infoOpen, setInfoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingBlank, setPendingBlank] = useState<PendingBlankPlacement | null>(null);
   const [invalidWordsPopup, setInvalidWordsPopup] = useState<string[] | null>(null);
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
+  const [desktopSideTab, setDesktopSideTab] = useState<DesktopSideTab>('chat');
 
   const [draftPlacements, setDraftPlacements] = useState<PlacedTile[]>([]);
   const [selectedTileId, setSelectedTileId] = useState<string | null>(null);
   const [swapMode, setSwapMode] = useState(false);
   const [swapSelectedIds, setSwapSelectedIds] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<FeedbackBanner | null>(() =>
-    savedSnapshot.corrupted
-      ? {
-          type: 'error',
-          text: 'Önceki oyun kaydı okunamadığı için temiz bir oyun başlatıldı.',
-        }
-      : null,
-  );
+  const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [timeLeftSec, setTimeLeftSec] = useState<number | null>(
-    gameState.turnDurationSec > 0 ? gameState.turnDurationSec : null,
+    initialRoom.turnDurationSec > 0 ? initialRoom.turnDurationSec : null,
   );
+
+  // Realtime room subscription (gated by auth.currentUser)
+  useEffect(() => {
+    if (!user || !room.roomId) return;
+
+    const unsub = onSnapshot(
+      doc(db, 'rooms', room.roomId),
+      (snap) => {
+        if (!snap.exists()) {
+          setRoomDeleted(true);
+          return;
+        }
+        const next = snap.data() as RoomDoc;
+        setRoom(next);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.GET, `rooms/${room.roomId}`);
+        } catch {
+          setFeedback({ type: 'error', text: 'Oda senkronizasyonunda bir hata oluştu.' });
+        }
+      },
+    );
+
+    return () => unsub();
+  }, [user, room.roomId]);
+
+  const isHost = Boolean(user && room.hostUid === user.uid);
+  const isMember = Boolean(user && room.memberIds.includes(user.uid));
+
+  // Private per-player rack subscription (only the authenticated owning member can read it)
+  useEffect(() => {
+    if (!user || !isMember || !room.roomId || room.status === 'waiting') {
+      setMyRack([]);
+      return;
+    }
+
+    const unsub = onSnapshot(
+      doc(db, 'rooms', room.roomId, 'racks', user.uid),
+      (snap) => {
+        if (!snap.exists()) {
+          setMyRack([]);
+          return;
+        }
+        const data = snap.data() as PlayerRackDoc;
+        setMyRack(Array.isArray(data.rack) ? data.rack : []);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.GET, `rooms/${room.roomId}/racks/${user.uid}`);
+        } catch {
+          setMyRack([]);
+        }
+      },
+    );
+
+    return () => unsub();
+  }, [user, isMember, room.roomId, room.status]);
+
+  // Fetch invite token for private room members if missing
+  useEffect(() => {
+    if (!user || room.visibility !== 'private' || inviteToken) return;
+    getInviteApi(room.roomId)
+      .then((res) => setInviteToken(res.inviteToken))
+      .catch(() => {
+        // ignored
+      });
+  }, [user, room.roomId, room.visibility, inviteToken]);
+
+  // Best-effort keepalive leave on tab close so empty rooms are purged cleanly
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (user && room.roomId && !roomDeleted) {
+        leaveRoomApi(room.roomId).catch(() => {
+          // ignored during unload
+        });
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [user, room.roomId, roomDeleted]);
+
+  const gameState = useMemo(() => {
+    if (!room.gameState) return null;
+    if (!user) return room.gameState;
+    return {
+      ...room.gameState,
+      players: room.gameState.players.map((p) =>
+        p.id === user.uid ? { ...p, rack: myRack } : p,
+      ),
+    };
+  }, [room.gameState, user, myRack]);
+
+  const bagCount = room.bagCount ?? gameState?.bag.length ?? 0;
+
+  const activePlayer = gameState ? gameState.players[gameState.currentPlayerIndex] : null;
+  const myPlayer = useMemo(() => {
+    if (!gameState || !user) return null;
+    return gameState.players.find((p) => p.id === user.uid) ?? null;
+  }, [gameState, user]);
+  const isMyTurn = Boolean(user && activePlayer && activePlayer.id === user.uid);
 
   const dictionary = useMemo(
-    () => getDefaultDictionary(gameState.language),
-    [gameState.language],
+    () => getDefaultDictionary(gameState?.language ?? room.language),
+    [gameState?.language, room.language],
   );
-  const activePlayer = gameState.players[gameState.currentPlayerIndex];
 
+  // Reset turn timer on turn change
   useEffect(() => {
-    if (!setupOpen && gameState.status === 'playing') {
-      saveGameState(gameState);
-    }
-  }, [gameState, setupOpen]);
-
-  useEffect(() => {
-    if (setupOpen || gameState.status !== 'playing' || gameState.turnDurationSec <= 0) {
-      setTimeLeftSec(gameState.turnDurationSec > 0 ? gameState.turnDurationSec : null);
+    if (!gameState || gameState.status !== 'playing' || gameState.turnDurationSec <= 0) {
+      setTimeLeftSec(gameState && gameState.turnDurationSec > 0 ? gameState.turnDurationSec : null);
       return;
     }
     setTimeLeftSec(gameState.turnDurationSec);
-  }, [gameState.turnNumber, gameState.turnDurationSec, gameState.status, gameState.id, setupOpen]);
+    setDraftPlacements([]);
+    setSelectedTileId(null);
+    setSwapMode(false);
+    setSwapSelectedIds([]);
+  }, [gameState?.turnNumber, gameState?.turnDurationSec, gameState?.status]);
 
+  // Local countdown tick
   useEffect(() => {
     if (
-      setupOpen ||
+      !gameState ||
       gameState.status !== 'playing' ||
       !connection.isConnected ||
       timeLeftSec === null ||
@@ -135,50 +238,47 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     ) {
       return;
     }
-
     const id = window.setInterval(() => {
       setTimeLeftSec((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [setupOpen, gameState.status, connection.isConnected, timeLeftSec === null]);
+  }, [gameState?.status, connection.isConnected, timeLeftSec === null]);
 
+  // Only active player sends timeout action
   useEffect(() => {
-    if (setupOpen || gameState.status !== 'playing' || !connection.isConnected) return;
+    if (!gameState || gameState.status !== 'playing' || !isMyTurn || !connection.isConnected) {
+      return;
+    }
     if (timeLeftSec !== 0) return;
 
-    const currentName = activePlayer.name;
-    const res = handleTurnTimeout(gameState, { isConnected: connection.isConnected });
-    if (res.ok) {
-      setGameState(res.state);
-      setDraftPlacements([]);
-      setSelectedTileId(null);
-      setSwapMode(false);
-      setSwapSelectedIds([]);
-      setFeedback({
-        type: 'error',
-        text: `${currentName} için süre doldu! Sıra otomatik olarak sonraki oyuncuya geçti.`,
-      });
-    }
-  }, [timeLeftSec, setupOpen, gameState, activePlayer.name, connection.isConnected]);
+    roomActionApi(room.roomId, { type: 'timeout' }).catch(() => {
+      // ignored
+    });
+  }, [timeLeftSec, gameState, isMyTurn, connection.isConnected, room.roomId]);
 
   useEffect(() => {
     if (!feedback || feedback.type !== 'success') return;
-    const timer = window.setTimeout(() => setFeedback(null), 5000);
+    const timer = window.setTimeout(() => setFeedback(null), 4500);
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
   const livePreview = useMemo(() => {
+    if (!gameState || !activePlayer) {
+      return { status: 'empty' as const, label: 'Oyun bekleniyor' };
+    }
+    if (!isMyTurn) {
+      return { status: 'empty' as const, label: `${activePlayer.name} oynuyor...` };
+    }
     if (draftPlacements.length === 0) {
       return {
         status: 'empty' as const,
-        label: gameState.isFirstMove ? 'İlk hamle: H8 (★)' : 'Mevcut harfe bağla',
+        label: gameState.isFirstMove ? 'İlk hamle: H8 (★)' : 'Sıra sende!',
       };
     }
 
     const res = validateMove(gameState, activePlayer.id, draftPlacements, dictionary, {
       isConnected: connection.isConnected,
     });
-
     if (!res.valid) {
       return {
         status: 'invalid' as const,
@@ -202,56 +302,105 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
     }
 
     const breakdown = calculateMoveScore(gameState.board, draftPlacements, res.formedWords);
-    const wordList = breakdown.words.map((w) => w.word).join(', ');
     return {
       status: 'valid' as const,
-      label: `${wordList} → +${breakdown.totalScore} P`,
+      label: `${breakdown.words.map((w) => w.word).join(', ')} → +${breakdown.totalScore} P`,
     };
-  }, [draftPlacements, gameState, activePlayer.id, dictionary, connection.isConnected]);
+  }, [draftPlacements, gameState, activePlayer, isMyTurn, dictionary, connection.isConnected]);
 
-  const handleStartNewGame = useCallback(
-    (config: { language: Language; players: PlayerSetupInput[]; turnDurationSec: number }) => {
-      const fresh = createGame(config);
-      clearGameState();
-      setGameState(fresh);
-      setDraftPlacements([]);
-      setSelectedTileId(null);
-      setPendingBlank(null);
-      setInvalidWordsPopup(null);
-      setSwapMode(false);
-      setSwapSelectedIds([]);
+  const inviteUrl = useMemo(() => {
+    const base = `${window.location.origin}/?room=${encodeURIComponent(room.roomId)}`;
+    return room.visibility === 'private' && inviteToken
+      ? `${base}&invite=${encodeURIComponent(inviteToken)}`
+      : base;
+  }, [room.roomId, room.visibility, inviteToken]);
 
-      const starter = fresh.players[fresh.currentPlayerIndex];
-      const drawn = fresh.startingDraw?.[fresh.currentPlayerIndex];
-      const drawSummary = drawn
-        ? ` Çekiliş: ${starter.name} (${drawn.letter}) ilk başlar.`
-        : '';
+  const handleCopyInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      setFeedback({ type: 'error', text: 'Bağlantı kopyalanamadı, lütfen manuel kopyalayın.' });
+    }
+  };
 
-      setFeedback({
-        type: 'success',
-        text: `${config.players.length} oyunculu ${LANGUAGE_LABELS[config.language]} oyunu başladı.${drawSummary}`,
+  const handleCopyRoomCode = async () => {
+    try {
+      await navigator.clipboard.writeText(room.roomId);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setFeedback({ type: 'error', text: 'Oda kodu kopyalanamadı, lütfen manuel kopyalayın.' });
+    }
+  };
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const handleShareInvite = async () => {
+    if (!canNativeShare) {
+      await handleCopyInvite();
+      return;
+    }
+    try {
+      await navigator.share({
+        title: `PlayTogether — ${room.title}`,
+        text: `${room.title} odasına katıl!`,
+        url: inviteUrl,
       });
-      setSetupOpen(false);
-      setSettingsOpen(false);
-    },
-    [],
-  );
+    } catch {
+      // user cancelled share sheet
+    }
+  };
 
-  const handleResumeSaved = useCallback(() => {
-    if (!savedSnapshot.state) return;
-    setGameState(savedSnapshot.state);
-    setDraftPlacements([]);
-    setSelectedTileId(null);
-    setPendingBlank(null);
-    setInvalidWordsPopup(null);
-    setSwapMode(false);
-    setSwapSelectedIds([]);
-    setFeedback({ type: 'success', text: 'Kaydedilmiş oyun yüklendi. Kaldığın yerden devam!' });
-    setSetupOpen(false);
-  }, [savedSnapshot.state]);
+  const handleStartGame = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await roomActionApi(room.roomId, { type: 'start' });
+      setRoom(res.room);
+      setFeedback({ type: 'success', text: 'Oyun başladı! İyi eğlenceler.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Oyun başlatılamadı.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    setBusy(true);
+    try {
+      await leaveRoomApi(room.roomId);
+    } catch {
+      // still exit cleanly
+    } finally {
+      setBusy(false);
+      onExitToLobby();
+    }
+  };
+
+  const handleCloseRoom = async () => {
+    setBusy(true);
+    try {
+      await closeRoomApi(room.roomId);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Oda kapatılamadı.',
+      });
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    onExitToLobby();
+  };
 
   const handleSelectRackTile = useCallback(
     (tileId: string) => {
+      if (!isMyTurn) return;
       if (swapMode) {
         setSwapSelectedIds((prev) =>
           prev.includes(tileId) ? prev.filter((id) => id !== tileId) : [...prev, tileId],
@@ -260,23 +409,20 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
       }
       setSelectedTileId((prev) => (prev === tileId ? null : tileId));
     },
-    [swapMode],
+    [isMyTurn, swapMode],
   );
 
   const handlePlaceTile = useCallback(
     (tileId: string, row: number, col: number) => {
+      if (!gameState || !myPlayer || !isMyTurn) return;
       if (!connection.isConnected) {
-        setFeedback({
-          type: 'error',
-          text: 'Bağlantı koptu. Taş yerleştirmek için önce yeniden bağlanın.',
-        });
+        setFeedback({ type: 'error', text: 'Bağlantı koptu. Lütfen yeniden bağlanın.' });
         return;
       }
-
       if (gameState.board[row][col].tile !== null) return;
       if (draftPlacements.some((p) => p.row === row && p.col === col)) return;
 
-      const tile = activePlayer.rack.find((t) => t.id === tileId);
+      const tile = myPlayer.rack.find((t) => t.id === tileId);
       if (!tile) return;
 
       if (tile.isBlank) {
@@ -289,140 +435,147 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
       setSelectedTileId(null);
       setFeedback(null);
     },
-    [activePlayer.rack, connection.isConnected, draftPlacements, gameState.board],
+    [gameState, myPlayer, isMyTurn, connection.isConnected, draftPlacements],
   );
 
-  const handleConfirmBlankLetter = useCallback(
-    (letter: string) => {
-      if (!pendingBlank) return;
-      const { tile, row, col } = pendingBlank;
-      setDraftPlacements((prev) => [
-        ...prev.filter((p) => p.tile.id !== tile.id),
-        { row, col, tile, assignedLetter: letter },
-      ]);
-      setPendingBlank(null);
-      setFeedback(null);
-    },
-    [pendingBlank],
-  );
+  const handleConfirmBlankLetter = (letter: string) => {
+    if (!pendingBlank) return;
+    const { tile, row, col } = pendingBlank;
+    setDraftPlacements((prev) => [
+      ...prev.filter((p) => p.tile.id !== tile.id),
+      { row, col, tile, assignedLetter: letter },
+    ]);
+    setPendingBlank(null);
+  };
 
-  const handleRecallDraftAt = useCallback((row: number, col: number) => {
+  const handleRecallDraftAt = (row: number, col: number) => {
     setDraftPlacements((prev) => prev.filter((p) => !(p.row === row && p.col === col)));
-    setFeedback(null);
-  }, []);
+  };
 
-  const handleRecallAll = useCallback(() => {
+  const handleRecallAll = () => {
     setDraftPlacements([]);
     setSelectedTileId(null);
-    setFeedback(null);
-  }, []);
+  };
 
-  const handleSubmitMove = useCallback(() => {
-    const res = playMove(gameState, activePlayer.id, draftPlacements, dictionary, {
-      isConnected: connection.isConnected,
-    });
-
-    if (!res.ok) {
-      if (res.errorCode === 'INVALID_WORD' && res.invalidWords && res.invalidWords.length > 0) {
-        setInvalidWordsPopup(res.invalidWords);
+  const handleSubmitMove = async () => {
+    if (!isMyTurn || busy) return;
+    setBusy(true);
+    try {
+      const res = await roomActionApi(room.roomId, {
+        type: 'play',
+        placements: draftPlacements,
+      });
+      setRoom(res.room);
+      setDraftPlacements([]);
+      setSelectedTileId(null);
+      setFeedback({
+        type: 'success',
+        text: `Harika hamle! +${res.totalScore ?? 0} puan kazandın.`,
+      });
+    } catch (err) {
+      const apiErr = err as ApiError;
+      if (apiErr.code === 'INVALID_WORD' && apiErr.invalidWords?.length) {
+        setInvalidWordsPopup(apiErr.invalidWords);
         setFeedback(null);
-        return;
+      } else {
+        setFeedback({ type: 'error', text: apiErr.message || 'Hamle gönderilemedi.' });
       }
-      setFeedback({ type: 'error', text: res.message });
-      return;
+    } finally {
+      setBusy(false);
     }
+  };
 
-    setGameState(res.state);
-    setDraftPlacements([]);
-    setSelectedTileId(null);
-    setInvalidWordsPopup(null);
-
-    if (res.state.status === 'finished') {
-      clearGameState();
+  const handleShuffleRack = async () => {
+    try {
+      const res = await roomActionApi(room.roomId, { type: 'shuffle' });
+      setRoom(res.room);
+    } catch {
+      // ignored
     }
+  };
 
-    const words = res.breakdown?.words.map((w) => w.word).join(', ') ?? '';
-    const bonusText =
-      res.breakdown && res.breakdown.bingoBonus > 0
-        ? ` (+${res.breakdown.bingoBonus} tam el bonusu)`
-        : '';
-    setFeedback({
-      type: 'success',
-      text: `${activePlayer.name}, "${words}" ile +${res.breakdown?.totalScore ?? 0} puan kazandı.${bonusText}`,
-    });
-  }, [activePlayer, connection.isConnected, dictionary, draftPlacements, gameState]);
-
-  const handleShuffleRack = useCallback(() => {
-    if (!connection.isConnected) return;
-    setGameState((prev) => shufflePlayerRack(prev, activePlayer.id));
-  }, [activePlayer.id, connection.isConnected]);
-
-  const handlePassTurn = useCallback(() => {
-    const res = passTurn(gameState, activePlayer.id, { isConnected: connection.isConnected });
-    if (!res.ok) {
-      setFeedback({ type: 'error', text: res.message });
-      return;
+  const handlePassTurn = async () => {
+    if (!isMyTurn || busy) return;
+    setBusy(true);
+    try {
+      const res = await roomActionApi(room.roomId, { type: 'pass' });
+      setRoom(res.room);
+      setDraftPlacements([]);
+      setSelectedTileId(null);
+    } catch (err) {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Pas geçilemedi.' });
+    } finally {
+      setBusy(false);
     }
-    setGameState(res.state);
-    setDraftPlacements([]);
-    setSelectedTileId(null);
-    setSwapMode(false);
-    setSwapSelectedIds([]);
-    if (res.state.status === 'finished') {
-      clearGameState();
-    }
-    setFeedback({
-      type: 'error',
-      text: `${activePlayer.name} sırasını pas geçti.`,
-    });
-  }, [activePlayer, connection.isConnected, gameState]);
+  };
 
-  const handleToggleSwapMode = useCallback(() => {
+  const handleToggleSwapMode = () => {
     setDraftPlacements([]);
     setSelectedTileId(null);
     setSwapSelectedIds([]);
     setSwapMode((prev) => !prev);
-  }, []);
+  };
 
-  const handleConfirmSwap = useCallback(() => {
-    const res = swapTiles(gameState, activePlayer.id, swapSelectedIds, {
-      isConnected: connection.isConnected,
-    });
-    if (!res.ok) {
-      setFeedback({ type: 'error', text: res.message });
-      return;
+  const handleConfirmSwap = async () => {
+    if (!isMyTurn || busy) return;
+    setBusy(true);
+    try {
+      const res = await roomActionApi(room.roomId, { type: 'swap', tileIds: swapSelectedIds });
+      setRoom(res.room);
+      setSwapMode(false);
+      setSwapSelectedIds([]);
+      setFeedback({ type: 'success', text: `${swapSelectedIds.length} taş değiştirildi.` });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Taş değişimi yapılamadı.',
+      });
+    } finally {
+      setBusy(false);
     }
-    setGameState(res.state);
-    setSwapMode(false);
-    setSwapSelectedIds([]);
-    setFeedback({
-      type: 'success',
-      text: `${activePlayer.name}, ${swapSelectedIds.length} harf taşını değiştirdi.`,
-    });
-  }, [activePlayer, connection.isConnected, gameState, swapSelectedIds]);
+  };
+
+  if (roomDeleted) {
+    return (
+      <main className="main-content rooms-page">
+        <div className="container" style={{ maxWidth: 520 }}>
+          <div className="rooms-card" style={{ textAlign: 'center', padding: 32 }}>
+            <h1 style={{ fontSize: '1.5rem', marginBottom: 10 }}>Oda Kapatıldı</h1>
+            <p style={{ color: 'var(--ink-500)', marginBottom: 20 }}>
+              Oyun sonlandırıldığı veya odada kimse kalmadığı için oda ve sohbet verileri tamamen
+              silindi.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={onExitToLobby}>
+              Odalara Dön
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="main-content word-game-shell">
       <div className="container">
         <div className="game-frame">
-          {/* Calm Header Bar */}
+          {/* Header Bar */}
           <header className="game-topbar">
             <div className="game-topbar-left">
               <button
                 id="game-back-btn"
                 type="button"
                 className="topbar-icon-btn"
-                aria-label="Kütüphaneye dön"
-                onClick={onBack}
+                aria-label="Odalara dön ve çık"
+                onClick={handleLeaveRoom}
               >
                 <ChevronLeft size={21} />
               </button>
-              <h1 className="game-topbar-title">Kelime Oyunu</h1>
+              <h1 className="game-topbar-title">{room.title}</h1>
               <button
                 id="game-info-btn"
                 type="button"
                 className="topbar-icon-btn desktop-only-btn"
-                aria-label="Oyun kuralları ve puanlama bilgisi"
+                aria-label="Oyun kuralları"
                 onClick={() => setInfoOpen(true)}
               >
                 <Info size={18} />
@@ -430,33 +583,23 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
             </div>
 
             <div className="game-topbar-right">
-              <span className="topbar-pill desktop-only-pill" aria-label="Oyun dili">
-                <Globe2 size={14} />
-                {LANGUAGE_LABELS[gameState.language]}
+              <span className="topbar-pill desktop-only-pill">
+                {room.visibility === 'private' ? <Lock size={13} /> : <Globe2 size={13} />}
+                {room.visibility === 'private' ? 'Özel Oda' : 'Açık Oda'}
               </span>
 
-              <span id="player-count-badge" className="topbar-pill desktop-only-pill">
-                <Users size={14} />
-                {gameState.players.length} Oyuncu
+              <span className="topbar-pill desktop-only-pill">
+                <Users size={13} />
+                {room.members.length}/{room.maxPlayers}
               </span>
 
               <span
                 id="connection-status-pill"
-                className={`topbar-pill ${
-                  connection.status === 'connected'
-                    ? 'status-online'
-                    : connection.status === 'reconnecting'
-                      ? 'status-reconnecting'
-                      : 'status-offline'
-                }`}
+                className={`topbar-pill ${connection.status === 'connected' ? 'status-online' : 'status-offline'}`}
               >
                 <span className="status-dot" />
                 <span className="status-text">
-                  {connection.status === 'connected'
-                    ? 'Çevrimiçi'
-                    : connection.status === 'reconnecting'
-                      ? 'Bağlanıyor'
-                      : 'Koptu'}
+                  {connection.status === 'connected' ? 'Çevrimiçi' : 'Koptu'}
                 </span>
               </span>
 
@@ -465,7 +608,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                   id="game-settings-btn"
                   type="button"
                   className="topbar-icon-btn"
-                  aria-label="Oyun ayarları"
+                  aria-label="Oda ayarları"
                   aria-expanded={settingsOpen}
                   onClick={() => setSettingsOpen((prev) => !prev)}
                 >
@@ -475,128 +618,48 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 {settingsOpen && (
                   <div className="settings-popover" role="menu">
                     <button
-                      id="settings-new-game-btn"
                       type="button"
                       className="settings-item"
                       onClick={() => {
                         setSettingsOpen(false);
-                        setSetupOpen(true);
+                        handleLeaveRoom();
                       }}
                     >
-                      <Users size={16} />
-                      Yeni Oyun / Oyuncu &amp; Dil Seç
+                      <LogOut size={16} />
+                      Odadan Ayrıl
                     </button>
 
-                    <button
-                      id="settings-toggle-connection-btn"
-                      type="button"
-                      className={`settings-item ${connection.isConnected ? 'danger' : ''}`}
-                      onClick={() => {
-                        setSettingsOpen(false);
-                        if (connection.isConnected) {
-                          connection.simulateDisconnect();
-                        } else {
-                          connection.reconnect();
-                        }
-                      }}
-                    >
-                      {connection.isConnected ? <WifiOff size={16} /> : <Wifi size={16} />}
-                      {connection.isConnected
-                        ? 'Bağlantı Kopmasını Simüle Et'
-                        : 'Yeniden Bağlan'}
-                    </button>
+                    {isHost && (
+                      <button
+                        type="button"
+                        className="settings-item danger"
+                        onClick={() => {
+                          setSettingsOpen(false);
+                          handleCloseRoom();
+                        }}
+                      >
+                        <Trash2 size={16} />
+                        Odayı Kapat ve Sil
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
             </div>
           </header>
 
-          {/* Compact Mobile Quick Strip: Scores + Bag + Timer + 1-Tap Sheets */}
-          <div className="mobile-hud" aria-label="Mobil skor ve hızlı erişim çubuğu">
-            <div className="mobile-score-row">
-              {gameState.players.map((player, idx) => {
-                const isActive = idx === gameState.currentPlayerIndex;
-                return (
-                  <div
-                    key={player.id}
-                    className={`mobile-player-chip ${isActive ? 'active' : ''}`}
-                  >
-                    <span className="mobile-avatar" style={{ background: player.color }}>
-                      {player.avatar}
-                    </span>
-                    <span className="mobile-player-name">{player.name}</span>
-                    <span className="mobile-player-score">{player.score}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mobile-tools-row">
-              <span className="mobile-stat-pill" aria-label="Kalan taş sayısı">
-                <Package size={13} /> {gameState.bag.length}
-              </span>
-              <span
-                className={`mobile-stat-pill timer ${timeLeftSec !== null && timeLeftSec <= 15 && gameState.status === 'playing' ? 'urgent' : ''}`}
-                aria-label="Kalan tur süresi"
-              >
-                <Clock size={13} /> {timeLeftSec === null ? '∞' : formatTimer(timeLeftSec)}
-              </span>
-
-              <button
-                id="mobile-rules-btn"
-                type="button"
-                className="mobile-sheet-btn"
-                onClick={() => setMobileSheet('rules')}
-              >
-                <BookOpen size={14} /> Kurallar
-              </button>
-              <button
-                id="mobile-scores-btn"
-                type="button"
-                className="mobile-sheet-btn"
-                onClick={() => setMobileSheet('scores')}
-              >
-                <Table2 size={14} /> Puanlar
-              </button>
-              <button
-                id="mobile-history-btn"
-                type="button"
-                className="mobile-sheet-btn"
-                onClick={() => setMobileSheet('history')}
-              >
-                <History size={14} /> Geçmiş
-              </button>
-            </div>
-          </div>
-
-          {/* Connection Alert Banner */}
+          {/* Banners */}
           {connection.status !== 'connected' && (
-            <div
-              id="connection-alert-banner"
-              className={`game-banner ${connection.status === 'reconnecting' ? 'reconnecting' : 'offline'}`}
-              role="alert"
-            >
+            <div className="game-banner offline" role="alert">
               <span className="game-banner-content">
-                <WifiOff size={18} />
-                {connection.status === 'reconnecting'
-                  ? 'Yeniden bağlanılıyor, lütfen bekleyin...'
-                  : 'Bağlantı koptu. Hamleler duraklatıldı.'}
+                <WifiOff size={17} /> Bağlantı koptu. Hamleler duraklatıldı.
               </span>
-              {connection.status === 'disconnected' && (
-                <button
-                  id="reconnect-btn"
-                  type="button"
-                  className="btn btn-white btn-sm"
-                  onClick={connection.reconnect}
-                >
-                  <RefreshCw size={15} />
-                  Yeniden Bağlan
-                </button>
-              )}
+              <button type="button" className="btn btn-white btn-sm" onClick={connection.reconnect}>
+                <RefreshCw size={14} /> Yeniden Bağlan
+              </button>
             </div>
           )}
 
-          {/* Action Feedback Banner */}
           {feedback && (
             <div
               id="game-feedback-banner"
@@ -622,60 +685,307 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
             </div>
           )}
 
-          {/* Main 3-Column Game Arena (Desktop) / Single Zero-Ping-Pong Flow (Mobile) */}
-          <div className="game-arena">
-            <div className="desktop-sidebar-slot">
-              <Scoreboard
-                players={gameState.players}
-                currentPlayerIndex={gameState.currentPlayerIndex}
-                bagCount={gameState.bag.length}
-                turnNumber={gameState.turnNumber}
-                history={gameState.history}
-                startingDraw={gameState.startingDraw}
-              />
-            </div>
+          {/* WAITING ROOM */}
+          {room.status === 'waiting' || !gameState ? (
+            <div className="waiting-room-grid">
+              <section className="panel-card">
+                <div className="panel-title">
+                  <span className="panel-title-left">
+                    <Users size={18} color="var(--violet-500)" />
+                    Katılan Oyuncular ({room.members.length}/{room.maxPlayers})
+                  </span>
+                  <span className="badge badge-warm">
+                    {LANGUAGE_LABELS[room.language]} •{' '}
+                    {room.turnDurationSec > 0 ? `${room.turnDurationSec} sn` : 'Süresiz'}
+                  </span>
+                </div>
 
-            <GameBoard
-              board={gameState.board}
-              activePlayer={activePlayer}
-              draftPlacements={draftPlacements}
-              selectedTileId={selectedTileId}
-              swapMode={swapMode}
-              swapSelectedIds={swapSelectedIds}
-              timeLeftSec={timeLeftSec}
-              isConnected={connection.isConnected}
-              isGameFinished={gameState.status === 'finished'}
-              livePreview={livePreview}
-              onSelectRackTile={handleSelectRackTile}
-              onPlaceTile={handlePlaceTile}
-              onRecallDraftAt={handleRecallDraftAt}
-              onRecallAll={handleRecallAll}
-              onSubmitMove={handleSubmitMove}
-              onShuffleRack={handleShuffleRack}
-              onPassTurn={handlePassTurn}
-              onToggleSwapMode={handleToggleSwapMode}
-              onConfirmSwap={handleConfirmSwap}
-            />
+                <div className="players-list">
+                  {room.members.map((m) => (
+                    <div key={m.uid} className={`player-row ${m.uid === room.hostUid ? 'active' : ''}`}>
+                      <span className="player-avatar" style={{ background: m.color }}>
+                        {m.avatar}
+                      </span>
+                      <span className="player-meta">
+                        <span className="player-name">{m.displayName}</span>
+                        <span className="player-turn-tag">
+                          {m.uid === room.hostUid ? 'Oda Kurucusu' : 'Oyuncu'}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
 
-            <div className="desktop-sidebar-slot">
-              <RulesAndScoresPanel activeLanguage={gameState.language} />
+                <div className="invite-box">
+                  <strong style={{ fontSize: '0.88rem', color: 'var(--violet-700)' }}>
+                    {room.visibility === 'private'
+                      ? 'Özel Davet Linki (Linki olmayan bu odaya giremez)'
+                      : 'Oda Kodu ve Paylaşım Linki (Herkese açık)'}
+                  </strong>
+                  <div className="invite-box-row">
+                    <input
+                      id="room-code-input"
+                      type="text"
+                      readOnly
+                      className="invite-url-input"
+                      style={{ maxWidth: 180, fontWeight: 700 }}
+                      value={room.roomId}
+                      aria-label="Oda kodu"
+                    />
+                    <button
+                      id="copy-room-code-btn"
+                      type="button"
+                      className="btn btn-soft btn-sm"
+                      onClick={handleCopyRoomCode}
+                    >
+                      {copiedCode ? <Check size={15} /> : <Copy size={15} />}
+                      {copiedCode ? 'Kopyalandı' : 'Kodu Kopyala'}
+                    </button>
+                  </div>
+                  <div className="invite-box-row">
+                    <input
+                      id="invite-url-input"
+                      type="text"
+                      readOnly
+                      className="invite-url-input"
+                      value={inviteUrl}
+                      aria-label="Davet linki"
+                    />
+                    <button
+                      id="copy-invite-btn"
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleCopyInvite}
+                    >
+                      {copiedInvite ? <Check size={15} /> : <Copy size={15} />}
+                      {copiedInvite ? 'Kopyalandı' : 'Linki Kopyala'}
+                    </button>
+                    {canNativeShare && (
+                      <button
+                        id="share-invite-btn"
+                        type="button"
+                        className="btn btn-violet btn-sm"
+                        onClick={handleShareInvite}
+                      >
+                        <Share2 size={15} />
+                        Paylaş
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  {isHost ? (
+                    <button
+                      id="start-room-game-btn"
+                      type="button"
+                      className="btn btn-primary btn-lg"
+                      disabled={busy || room.members.length < 2}
+                      onClick={handleStartGame}
+                    >
+                      <Play size={18} />
+                      Oyunu Başlat ({room.members.length}/2+)
+                    </button>
+                  ) : (
+                    <span className="badge badge-warm" style={{ padding: '10px 14px', fontSize: '0.86rem' }}>
+                      Oda kurucusunun oyunu başlatması bekleniyor...
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-white"
+                    disabled={busy}
+                    onClick={handleLeaveRoom}
+                  >
+                    <LogOut size={16} />
+                    Ayrıl
+                  </button>
+
+                  {isHost && (
+                    <button
+                      type="button"
+                      className="btn btn-soft"
+                      disabled={busy}
+                      onClick={handleCloseRoom}
+                    >
+                      <Trash2 size={16} />
+                      Odayı Kapat
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              <MiniChat roomId={room.roomId} isMember={isMember} />
             </div>
-          </div>
+          ) : (
+            <>
+              {/* Mobile Compact HUD */}
+              <div className="mobile-hud" aria-label="Mobil skor ve hızlı erişim çubuğu">
+                <div className="mobile-score-row">
+                  {gameState.players.map((player, idx) => {
+                    const isActive = idx === gameState.currentPlayerIndex;
+                    return (
+                      <div
+                        key={player.id}
+                        className={`mobile-player-chip ${isActive ? 'active' : ''}`}
+                      >
+                        <span className="mobile-avatar" style={{ background: player.color }}>
+                          {player.avatar}
+                        </span>
+                        <span className="mobile-player-name">{player.name}</span>
+                        <span className="mobile-player-score">{player.score}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mobile-tools-row" style={{ gridTemplateColumns: 'auto auto repeat(4, minmax(0, 1fr))' }}>
+                  <span className="mobile-stat-pill">
+                    <Package size={12} /> {bagCount}
+                  </span>
+                  <span
+                    className={`mobile-stat-pill timer ${timeLeftSec !== null && timeLeftSec <= 15 && gameState.status === 'playing' ? 'urgent' : ''}`}
+                  >
+                    <Clock size={12} /> {timeLeftSec === null ? '∞' : formatTimer(timeLeftSec)}
+                  </span>
+                  <button
+                    id="mobile-chat-btn"
+                    type="button"
+                    className="mobile-sheet-btn"
+                    onClick={() => setMobileSheet('chat')}
+                  >
+                    <MessageSquare size={13} /> Sohbet
+                  </button>
+                  <button
+                    id="mobile-rules-btn"
+                    type="button"
+                    className="mobile-sheet-btn"
+                    onClick={() => setMobileSheet('rules')}
+                  >
+                    <BookOpen size={13} /> Kural
+                  </button>
+                  <button
+                    id="mobile-scores-btn"
+                    type="button"
+                    className="mobile-sheet-btn"
+                    onClick={() => setMobileSheet('scores')}
+                  >
+                    <Table2 size={13} /> Puan
+                  </button>
+                  <button
+                    id="mobile-history-btn"
+                    type="button"
+                    className="mobile-sheet-btn"
+                    onClick={() => setMobileSheet('history')}
+                  >
+                    <History size={13} /> Skor
+                  </button>
+                </div>
+              </div>
+
+              {/* 3-Column Active Game Arena */}
+              <div className="game-arena">
+                <div className="desktop-sidebar-slot">
+                  <Scoreboard
+                    players={gameState.players}
+                    currentPlayerIndex={gameState.currentPlayerIndex}
+                    bagCount={bagCount}
+                    turnNumber={gameState.turnNumber}
+                    history={gameState.history}
+                    startingDraw={gameState.startingDraw}
+                  />
+                </div>
+
+                {myPlayer ? (
+                  <GameBoard
+                    board={gameState.board}
+                    activePlayer={myPlayer}
+                    draftPlacements={draftPlacements}
+                    selectedTileId={selectedTileId}
+                    swapMode={swapMode}
+                    swapSelectedIds={swapSelectedIds}
+                    timeLeftSec={timeLeftSec}
+                    isConnected={connection.isConnected && isMyTurn && !busy}
+                    isGameFinished={gameState.status === 'finished'}
+                    livePreview={livePreview}
+                    onSelectRackTile={handleSelectRackTile}
+                    onPlaceTile={handlePlaceTile}
+                    onRecallDraftAt={handleRecallDraftAt}
+                    onRecallAll={handleRecallAll}
+                    onSubmitMove={handleSubmitMove}
+                    onShuffleRack={handleShuffleRack}
+                    onPassTurn={handlePassTurn}
+                    onToggleSwapMode={handleToggleSwapMode}
+                    onConfirmSwap={handleConfirmSwap}
+                  />
+                ) : (
+                  <div className="panel-card" style={{ display: 'grid', placeItems: 'center', minHeight: 320, textAlign: 'center', padding: 24 }}>
+                    <p style={{ color: 'var(--ink-500)', fontWeight: 600 }}>
+                      Bu oyunun oyuncu kadrosunda yer almıyorsunuz. Hamle yapmak için bir odaya katılın.
+                    </p>
+                  </div>
+                )}
+
+                <div className="desktop-sidebar-slot">
+                  <div className="sidebar-tabs" role="tablist">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={desktopSideTab === 'chat'}
+                      className={`sidebar-tab-btn ${desktopSideTab === 'chat' ? 'active' : ''}`}
+                      onClick={() => setDesktopSideTab('chat')}
+                    >
+                      Sohbet
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={desktopSideTab === 'rules'}
+                      className={`sidebar-tab-btn ${desktopSideTab === 'rules' ? 'active' : ''}`}
+                      onClick={() => setDesktopSideTab('rules')}
+                    >
+                      Kurallar
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={desktopSideTab === 'scores'}
+                      className={`sidebar-tab-btn ${desktopSideTab === 'scores' ? 'active' : ''}`}
+                      onClick={() => setDesktopSideTab('scores')}
+                    >
+                      Puanlar
+                    </button>
+                  </div>
+
+                  {desktopSideTab === 'chat' && (
+                    <MiniChat roomId={room.roomId} isMember={isMember} />
+                  )}
+                  {desktopSideTab === 'rules' && (
+                    <RulesAndScoresPanel activeLanguage={gameState.language} mode="rules" />
+                  )}
+                  {desktopSideTab === 'scores' && (
+                    <RulesAndScoresPanel activeLanguage={gameState.language} mode="scores" />
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Centered Invalid Word Popup (TR & EN, easy dismiss on mobile & desktop) */}
+      {/* Centered Invalid Word Popup */}
       {invalidWordsPopup && (
         <InvalidWordModal
-          language={gameState.language}
+          language={gameState?.language ?? room.language}
           invalidWords={invalidWordsPopup}
           onClose={() => setInvalidWordsPopup(null)}
           onRecallAll={handleRecallAll}
         />
       )}
 
-      {/* Mobile Slide-Up Sheet for Kurallar / Harf Puanları / Geçmiş */}
-      {mobileSheet && (
+      {/* Mobile Slide-Up Sheets */}
+      {mobileSheet && gameState && (
         <div
           className="modal-backdrop mobile-sheet-backdrop"
           role="dialog"
@@ -685,12 +995,12 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
           <div className="modal-card mobile-sheet-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>
+                {mobileSheet === 'chat' && 'Mini Sohbet'}
                 {mobileSheet === 'rules' && 'Nasıl Oynanır?'}
                 {mobileSheet === 'scores' && 'Harf Puanları (100 Taş)'}
                 {mobileSheet === 'history' && 'Skor & Son Hamleler'}
               </h2>
               <button
-                id="mobile-sheet-close-btn"
                 type="button"
                 className="modal-close"
                 aria-label="Kapat"
@@ -700,6 +1010,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
               </button>
             </div>
 
+            {mobileSheet === 'chat' && <MiniChat roomId={room.roomId} isMember={isMember} />}
             {mobileSheet === 'rules' && (
               <RulesAndScoresPanel activeLanguage={gameState.language} mode="rules" />
             )}
@@ -710,7 +1021,7 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
               <Scoreboard
                 players={gameState.players}
                 currentPlayerIndex={gameState.currentPlayerIndex}
-                bagCount={gameState.bag.length}
+                bagCount={bagCount}
                 turnNumber={gameState.turnNumber}
                 history={gameState.history}
                 startingDraw={gameState.startingDraw}
@@ -720,19 +1031,18 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
         </div>
       )}
 
-      {/* Joker / BOŞ Harf Seçici Modal */}
-      {pendingBlank && (
+      {/* Joker / BOŞ Harf Seçici */}
+      {pendingBlank && gameState && (
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="joker-modal-title"
           onClick={() => setPendingBlank(null)}
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2 id="joker-modal-title">BOŞ (Joker) Harf Seç</h2>
+                <h2>BOŞ (Joker) Harf Seç</h2>
                 <p style={{ color: 'var(--ink-500)', fontSize: '0.9rem' }}>
                   Bu taş hangi harfin yerine geçsin? (Her karede 0 puan değerindedir.)
                 </p>
@@ -772,31 +1082,17 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
         </div>
       )}
 
-      {/* Setup Modal */}
-      {setupOpen && (
-        <GameSetupModal
-          hasSavedGame={Boolean(savedSnapshot.state && savedSnapshot.state.status === 'playing')}
-          canClose={gameState.turnNumber > 1 || gameState.history.length > 0}
-          defaultLanguage={gameState.language}
-          defaultPlayerCount={gameState.players.length}
-          onStart={handleStartNewGame}
-          onResumeSaved={handleResumeSaved}
-          onClose={() => setSetupOpen(false)}
-        />
-      )}
-
       {/* Detailed Info Modal */}
       {infoOpen && (
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="info-modal-title"
           onClick={() => setInfoOpen(false)}
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2 id="info-modal-title">Kelime Oyunu Kılavuzu</h2>
+              <h2>Kelime Oyunu Kılavuzu</h2>
               <button
                 type="button"
                 className="modal-close"
@@ -806,53 +1102,42 @@ export function WordGamePage({ onBack }: WordGamePageProps) {
                 <X size={20} />
               </button>
             </div>
-
             <div className="scoring-guide-body" style={{ marginTop: 0 }}>
               <p>
-                <strong>1. Başlangıç:</strong> 15×15 (A–O × 1–15) tahta ve 100 harf taşı (2 BOŞ joker
-                dahil) kullanılır. Torbadan çekilen taşlarda BOŞ çeken veya A harfine en yakın olan
-                oyuncu ilk başlar.
+                <strong>1. Başlangıç:</strong> 15×15 tahta ve 100 harf taşı (2 BOŞ joker dahil)
+                kullanılır. BOŞ çeken veya A harfine en yakın olan ilk başlar.
               </p>
               <p>
-                <strong>2. Geçerli Dizilim:</strong> İlk kelime merkezdeki <code>H8 (★)</code>{' '}
-                karesinden geçmeli ve en az 2 harfli olmalıdır. Kelimeler soldan sağa veya yukarıdan
-                aşağı yazılır; çapraz veya sağdan sola kabul edilmez.
+                <strong>2. Geçerli Dizilim:</strong> İlk kelime <code>H8 (★)</code> karesinden
+                geçmelidir. Kelimeler soldan sağa veya yukarıdan aşağı oluşturulur.
               </p>
               <p>
-                <strong>3. İzin Verilmeyen Kelimeler:</strong> Özel isimler (<em>Bahar</em> gibi
-                cins isim olanlar hariç), kısaltmalar (<em>TDK</em>) ve kesme işaretli kelimeler
-                geçersizdir.
+                <strong>3. Puanlama:</strong> Önce harf katları (<code>2H/3H</code>), sonra kelime
+                katları (<code>2K/3K</code>). Tek elde 7 taş <strong>+{BINGO_BONUS} bonus</strong>.
               </p>
               <p>
-                <strong>4. Çarpanlar &amp; Bonus:</strong> Önce harf katları (<code>2H</code>,{' '}
-                <code>3H</code>), ardından kelime katları (<code>2K</code>, <code>3K</code>)
-                hesaplanır. Tek elde 7 taşın tamamını kullanan <strong>+{BINGO_BONUS} bonus puan</strong>{' '}
-                alır.
-              </p>
-              <p>
-                <strong>5. Oyun Sonu:</strong> Kalan taş puanları düşülür; taşlarını bitiren
-                oyuncu varsa diğerlerinin toplamı ona eklenir.
+                <strong>4. Oda Temizliği:</strong> Oda boşalınca veya oyun kapatılınca tüm oda ve
+                sohbet verileri kalıcı olarak silinir.
               </p>
             </div>
-
             <button
               type="button"
               className="btn btn-primary"
               style={{ marginTop: 18, width: '100%' }}
               onClick={() => setInfoOpen(false)}
             >
-              Anladım, Oyuna Dön
+              Anladım
             </button>
           </div>
         </div>
       )}
 
       {/* Game Over Modal */}
-      {gameState.status === 'finished' && !setupOpen && (
+      {gameState && gameState.status === 'finished' && (
         <GameOverModal
           state={gameState}
-          onPlayAgain={() => setSetupOpen(true)}
-          onBackToLibrary={onBack}
+          onPlayAgain={handleCloseRoom}
+          onBackToLibrary={handleCloseRoom}
         />
       )}
     </main>

@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Game Room",
+      "description": "Multiplayer room supporting public listing or private invite-only access across PlayTogether games. Public gameState omits player racks and ordered tile bag.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Unique room identifier",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "description": "Game identifier (word-game, chess, connect4, sudoku)",
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "description": "User-provided room title",
+          "maxLength": 60
+        },
+        "visibility": {
+          "type": "string",
+          "description": "public or private (invite-only)",
+          "pattern": "^(public|private)$"
+        },
+        "status": {
+          "type": "string",
+          "description": "waiting, playing, or finished",
+          "pattern": "^(waiting|playing|finished)$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the current room host",
+          "maxLength": 128
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Unique list of joined member Firebase Auth UIDs (max 4)"
+        },
+        "members": {
+          "type": "array",
+          "description": "Public participant metadata (uid, displayName, avatar, color, joinedAt)"
+        },
+        "maxPlayers": {
+          "type": "number",
+          "description": "Maximum allowed players (2 to 4)"
+        },
+        "language": {
+          "type": "string",
+          "description": "tr or en",
+          "pattern": "^(tr|en)$"
+        },
+        "turnDurationSec": {
+          "type": "number",
+          "description": "Turn timer seconds (0 for unlimited)"
+        },
+        "gameState": {
+          "type": "object",
+          "description": "Public board/scores/history/turn snapshot managed by backend Admin SDK (bag and player racks are stripped)"
+        },
+        "bagCount": {
+          "type": "number",
+          "description": "Count of remaining tiles in the server-only tile bag"
+        },
+        "messageCount": {
+          "type": "number",
+          "description": "Current number of mini chat messages sent in the room (capped at 200)"
+        },
+        "version": {
+          "type": "number",
+          "description": "Monotonically increasing authoritative room state version"
+        },
+        "turnStartedAt": {
+          "type": "number",
+          "description": "Server epoch ms when the active turn started (null when waiting or finished)"
+        },
+        "expiresAt": {
+          "type": "number",
+          "description": "Inactivity TTL epoch ms after which stale rooms are automatically purged"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation epoch milliseconds"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last update epoch milliseconds"
+        }
+      },
+      "required": [
+        "roomId",
+        "gameId",
+        "title",
+        "visibility",
+        "status",
+        "hostUid",
+        "memberIds",
+        "members",
+        "maxPlayers",
+        "language",
+        "turnDurationSec",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerRack": {
+      "title": "Private Player Rack",
+      "description": "Private tile rack for a single player inside a room; readable only by that player while a member of the room.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "rack": {
+          "type": "array",
+          "description": "Player's private tiles (up to 7 tiles)"
+        },
+        "updatedAt": {
+          "type": "number"
+        }
+      },
+      "required": ["roomId", "uid", "rack", "updatedAt"]
+    },
+    "RoomEngineState": {
+      "title": "Server-Only Room Engine State",
+      "description": "Server-only document holding the ordered tile bag and recent processed commandId ledger; completely denied to all browser clients.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bag": {
+          "type": "array",
+          "description": "Ordered remaining tiles in the game bag"
+        },
+        "processedCommands": {
+          "type": "object",
+          "description": "Recent commandId -> { version, totalScore, processedAt } idempotency ledger (max 50 entries)"
+        },
+        "updatedAt": {
+          "type": "number"
+        }
+      },
+      "required": ["roomId", "bag", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "Room Mini Chat Message",
+      "description": "Ephemeral chat message scoped to a single game room; deleted when the room closes or becomes empty.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique message ID",
+          "maxLength": 64
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Parent room ID",
+          "maxLength": 64
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID",
+          "maxLength": 128
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name",
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "description": "Chat message body",
+          "maxLength": 280
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation epoch milliseconds"
+        }
+      },
+      "required": ["id", "roomId", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "RoomSecret": {
+      "title": "Room Invite Secret",
+      "description": "Server-only document holding private room invite token hash and token (never readable or writable from clients).",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "inviteTokenHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "inviteToken": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "number"
+        }
+      },
+      "required": ["roomId", "inviteTokenHash", "inviteToken", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": "Room",
+      "description": "Active multiplayer rooms (public rooms readable by any authenticated user; private rooms readable only by joined members; writes exclusively server-side via Admin SDK). Private racks and tile bag are never stored here."
+    },
+    "/rooms/{roomId}/racks/{playerUid}": {
+      "schema": "PlayerRack",
+      "description": "Per-player private rack readable only via get by the matching authenticated room member; list and writes denied."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Per-room mini chat messages readable only by room members; writes and deletions exclusively server-side via Admin SDK."
+    },
+    "/room_engine/{roomId}": {
+      "schema": "RoomEngineState",
+      "description": "Server-only ordered tile bag state; completely denied to all browser clients."
+    },
+    "/room_secrets/{roomId}": {
+      "schema": "RoomSecret",
+      "description": "Server-only invite token secrets for private rooms; completely denied to all browser clients."
+    }
+  }
+}

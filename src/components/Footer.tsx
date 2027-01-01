@@ -27,8 +27,8 @@ export function Footer({ onNavigate }: FooterProps) {
           <button type="button" onClick={() => onNavigate('library')}>
             Oyun Kütüphanesi
           </button>
-          <button type="button" onClick={() => onNavigate('word-game')}>
-            Kelime Oyunu
+          <button type="button" onClick={() => onNavigate('rooms')}>
+            Odalar
           </button>
         </div>
       </div>

@@ -1,0 +1,415 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, type Transaction } from 'firebase-admin/firestore';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CONTRACT_VERSION, type HealthResponse } from '../src/shared/roomContracts';
+import { createRateLimiter } from './rateLimit';
+import {
+  createRoomService,
+  makeRoomError,
+  ROOM_ID_PATTERN,
+  type CallerIdentity,
+  type ChatMessageDoc,
+  type PlayerRackDoc,
+  type RoomDoc,
+  type RoomEngineDoc,
+  type RoomError,
+  type RoomRepository,
+  type RoomSecretDoc,
+} from './roomService';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const fallbackConfigPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
+const resolvedConfigPath = fs.existsSync(configPath) ? configPath : fallbackConfigPath;
+const firebaseConfig = JSON.parse(fs.readFileSync(resolvedConfigPath, 'utf8')) as {
+  projectId: string;
+  firestoreDatabaseId: string;
+};
+
+const adminApp =
+  getApps().length > 0
+    ? getApps()[0]
+    : initializeApp({ projectId: firebaseConfig.projectId });
+
+const adminAuth = getAuth(adminApp);
+const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+
+async function deleteSubcollectionInBatches(
+  colRef: FirebaseFirestore.CollectionReference,
+): Promise<void> {
+  while (true) {
+    const snap = await colRef.limit(200).get();
+    if (snap.empty) break;
+    const batch = adminDb.batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+    if (snap.size < 200) break;
+  }
+}
+
+function createFirestoreRepo(tx?: Transaction): RoomRepository {
+  return {
+    async getRoom(roomId: string): Promise<RoomDoc | null> {
+      const ref = adminDb.collection('rooms').doc(roomId);
+      const snap = tx ? await tx.get(ref) : await ref.get();
+      return snap.exists ? (snap.data() as RoomDoc) : null;
+    },
+
+    async saveRoom(room: RoomDoc): Promise<void> {
+      const ref = adminDb.collection('rooms').doc(room.roomId);
+      if (tx) {
+        tx.set(ref, room);
+      } else {
+        await ref.set(room);
+      }
+    },
+
+    async listPublicRooms(gameId?: string): Promise<RoomDoc[]> {
+      let q: FirebaseFirestore.Query = adminDb
+        .collection('rooms')
+        .where('visibility', '==', 'public')
+        .limit(50);
+      const snap = await q.get();
+      const rows = snap.docs.map((d) => d.data() as RoomDoc);
+      return gameId ? rows.filter((r) => r.gameId === gameId) : rows;
+    },
+
+    async getSecret(roomId: string): Promise<RoomSecretDoc | null> {
+      const ref = adminDb.collection('room_secrets').doc(roomId);
+      const snap = tx ? await tx.get(ref) : await ref.get();
+      return snap.exists ? (snap.data() as RoomSecretDoc) : null;
+    },
+
+    async saveSecret(secret: RoomSecretDoc): Promise<void> {
+      const ref = adminDb.collection('room_secrets').doc(secret.roomId);
+      if (tx) {
+        tx.set(ref, secret);
+      } else {
+        await ref.set(secret);
+      }
+    },
+
+    async getEngineState(roomId: string): Promise<RoomEngineDoc | null> {
+      const ref = adminDb.collection('room_engine').doc(roomId);
+      const snap = tx ? await tx.get(ref) : await ref.get();
+      return snap.exists ? (snap.data() as RoomEngineDoc) : null;
+    },
+
+    async saveEngineState(state: RoomEngineDoc): Promise<void> {
+      const ref = adminDb.collection('room_engine').doc(state.roomId);
+      if (tx) {
+        tx.set(ref, state);
+      } else {
+        await ref.set(state);
+      }
+    },
+
+    async getPlayerRack(roomId: string, uid: string): Promise<PlayerRackDoc | null> {
+      const ref = adminDb.collection('rooms').doc(roomId).collection('racks').doc(uid);
+      const snap = tx ? await tx.get(ref) : await ref.get();
+      return snap.exists ? (snap.data() as PlayerRackDoc) : null;
+    },
+
+    async savePlayerRack(rack: PlayerRackDoc): Promise<void> {
+      const ref = adminDb.collection('rooms').doc(rack.roomId).collection('racks').doc(rack.uid);
+      if (tx) {
+        tx.set(ref, rack);
+      } else {
+        await ref.set(rack);
+      }
+    },
+
+    async deletePlayerRack(roomId: string, uid: string): Promise<void> {
+      const ref = adminDb.collection('rooms').doc(roomId).collection('racks').doc(uid);
+      if (tx) {
+        tx.delete(ref);
+      } else {
+        await ref.delete();
+      }
+    },
+
+    async addMessage(msg: ChatMessageDoc): Promise<void> {
+      const ref = adminDb.collection('rooms').doc(msg.roomId).collection('messages').doc(msg.id);
+      if (tx) {
+        tx.set(ref, msg);
+      } else {
+        await ref.set(msg);
+      }
+    },
+
+    async listMessages(roomId: string): Promise<ChatMessageDoc[]> {
+      const q = adminDb
+        .collection('rooms')
+        .doc(roomId)
+        .collection('messages')
+        .orderBy('createdAt', 'asc')
+        .limit(100);
+      const snap = tx ? await tx.get(q) : await q.get();
+      return snap.docs.map((d) => d.data() as ChatMessageDoc);
+    },
+
+    async deleteRoomDoc(roomId: string): Promise<void> {
+      const ref = adminDb.collection('rooms').doc(roomId);
+      if (tx) {
+        tx.delete(ref);
+      } else {
+        await ref.delete();
+      }
+    },
+
+    async deleteRoomCompletely(roomId: string): Promise<void> {
+      const roomRef = adminDb.collection('rooms').doc(roomId);
+      await deleteSubcollectionInBatches(roomRef.collection('messages'));
+      await deleteSubcollectionInBatches(roomRef.collection('racks'));
+
+      const finalBatch = adminDb.batch();
+      finalBatch.delete(adminDb.collection('room_secrets').doc(roomId));
+      finalBatch.delete(adminDb.collection('room_engine').doc(roomId));
+      finalBatch.delete(roomRef);
+      await finalBatch.commit();
+    },
+
+    async runInTransaction<T>(fn: (txRepo: RoomRepository) => Promise<T>): Promise<T> {
+      return adminDb.runTransaction(async (innerTx) => fn(createFirestoreRepo(innerTx)));
+    },
+  };
+}
+
+const roomService = createRoomService(createFirestoreRepo());
+
+const limiters = {
+  publicList: createRateLimiter({ windowMs: 60_000, maxRequests: 60 }),
+  create: createRateLimiter({ windowMs: 60_000, maxRequests: 15 }),
+  join: createRateLimiter({ windowMs: 60_000, maxRequests: 20 }),
+  action: createRateLimiter({ windowMs: 60_000, maxRequests: 60 }),
+  messages: createRateLimiter({ windowMs: 60_000, maxRequests: 30 }),
+};
+
+interface AuthedRequest extends Request {
+  caller?: CallerIdentity;
+}
+
+function makeRateLimitMiddleware(limiter: ReturnType<typeof createRateLimiter>) {
+  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    const key = req.caller?.uid || req.ip || 'anon';
+    const result = limiter.check(key);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(Math.ceil(result.retryAfterMs / 1000)));
+      res.status(429).json({
+        code: 'RATE_LIMITED',
+        message: 'Çok fazla istek gönderdiniz. Lütfen birkaç saniye bekleyip tekrar deneyin.',
+      });
+      return;
+    }
+    next();
+  };
+}
+
+function requireValidRoomId(raw: unknown): string {
+  const roomId = String(raw || '').trim();
+  if (!ROOM_ID_PATTERN.test(roomId)) {
+    throw makeRoomError(400, 'INVALID_ROOM', 'Geçersiz oda kimliği.');
+  }
+  return roomId;
+}
+
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization ?? '';
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!match) {
+      res.status(401).json({
+        code: 'UNAUTHENTICATED',
+        message: 'Devam etmek için Google ile giriş yapmalısınız.',
+      });
+      return;
+    }
+
+    const decoded = await adminAuth.verifyIdToken(match[1]);
+    req.caller = {
+      uid: decoded.uid,
+      displayName: (decoded.name as string | undefined)?.trim() || 'Oyuncu',
+    };
+    next();
+  } catch (err) {
+    console.error('Auth verification failed:', err instanceof Error ? err.message : String(err));
+    res.status(401).json({
+      code: 'INVALID_TOKEN',
+      message: 'Oturum doğrulanamadı. Lütfen yeniden giriş yapın.',
+    });
+  }
+}
+
+function handleApiError(res: Response, err: unknown): void {
+  const roomErr = err as Partial<RoomError>;
+  if (typeof roomErr?.status === 'number' && roomErr.code) {
+    res.status(roomErr.status).json({
+      code: roomErr.code,
+      message: roomErr.message,
+      ...(roomErr.invalidWords ? { invalidWords: roomErr.invalidWords } : {}),
+      ...(roomErr.currentVersion !== undefined ? { currentVersion: roomErr.currentVersion } : {}),
+    });
+    return;
+  }
+  console.error('Unhandled API error:', err instanceof Error ? err.message : String(err));
+  res.status(500).json({ code: 'INTERNAL_ERROR', message: 'Beklenmedik bir sunucu hatası oluştu.' });
+}
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '256kb' }));
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  const payload: HealthResponse = {
+    ok: true,
+    serverTime: Date.now(),
+    contractVersion: CONTRACT_VERSION,
+  };
+  res.json(payload);
+});
+
+app.get(
+  '/api/rooms/public',
+  makeRateLimitMiddleware(limiters.publicList),
+  async (req: Request, res: Response) => {
+    try {
+      const gameId = typeof req.query.gameId === 'string' ? req.query.gameId : undefined;
+      const rooms = await roomService.listPublicRooms(gameId);
+      res.json({ rooms });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/rooms',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.create),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const result = await roomService.createRoom(req.caller!, req.body ?? {});
+      res.status(201).json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/rooms/:roomId/join',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.join),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const result = await roomService.joinRoom(
+        req.caller!,
+        roomId,
+        req.body?.inviteToken,
+        req.body?.displayName,
+      );
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.get('/api/rooms/:roomId/snapshot', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    const result = await roomService.getRoomSnapshot(req.caller!, roomId);
+    res.json(result);
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.get('/api/rooms/:roomId/invite', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    const result = await roomService.getInvite(req.caller!, roomId);
+    res.json(result);
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.post('/api/rooms/:roomId/leave', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    const result = await roomService.leaveRoom(req.caller!, roomId);
+    res.json(result);
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.post('/api/rooms/:roomId/close', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    const result = await roomService.closeRoom(req.caller!, roomId);
+    res.json(result);
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.post(
+  '/api/rooms/:roomId/action',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.action),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const result = await roomService.performAction(req.caller!, roomId, req.body ?? {});
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/rooms/:roomId/messages',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.messages),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const message = await roomService.sendChatMessage(req.caller!, roomId, req.body?.text ?? '');
+      res.status(201).json({ message });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+// Serve Vite production bundle
+const distDir = path.resolve(__dirname, 'dist');
+const fallbackDistDir = path.resolve(__dirname, '..', 'dist');
+const staticDir = fs.existsSync(distDir) ? distDir : fallbackDistDir;
+
+app.use(express.static(staticDir));
+
+app.get('/{*splat}', (req: Request, res: Response) => {
+  if (req.path.startsWith('/api/')) {
+    res.status(404).json({ code: 'NOT_FOUND', message: 'API endpoint bulunamadı.' });
+    return;
+  }
+  res.sendFile(path.join(staticDir, 'index.html'));
+});
+
+const port = Number(process.env.PORT || 8080);
+const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.listen(port, host, () => {
+  console.log(`PlayTogether server listening on http://localhost:${port}`);
+});
