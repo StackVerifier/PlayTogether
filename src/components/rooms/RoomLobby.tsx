@@ -5,6 +5,7 @@ import {
   Globe2,
   KeyRound,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   Users,
@@ -14,6 +15,8 @@ import { GAME_CATALOG } from '../../data/games';
 import type { Language } from '../../game/types';
 import { useAuth } from '../../lib/authContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { getRememberedRoomToken } from '../../lib/guestSession';
+import { isValidPlayerName, type PlayerProfile } from '../../lib/playerProfile';
 import {
   createRoomApi,
   getPublicRoomsApi,
@@ -24,6 +27,7 @@ import {
 } from '../../lib/roomApi';
 import { parseInviteInput } from '../../shared/roomContracts';
 import { GameIcon } from '../GameIcon';
+import { PlayerProfileModal } from '../PlayerProfileModal';
 
 interface RoomLobbyProps {
   gameId: string;
@@ -32,6 +36,12 @@ interface RoomLobbyProps {
   onEnterRoom: (room: RoomDoc, inviteToken: string | null) => void;
 }
 
+type PendingLobbyAction =
+  | { kind: 'create' }
+  | { kind: 'join-public'; roomId: string }
+  | { kind: 'join-invite'; roomId: string; inviteToken: string | null; clearInitial?: boolean }
+  | { kind: 'join-code'; roomId: string; inviteToken: string | null };
+
 const TIMER_OPTIONS = [
   { value: 60, label: '60 sn' },
   { value: 105, label: '105 sn' },
@@ -39,43 +49,26 @@ const TIMER_OPTIONS = [
   { value: 0, label: 'Süresiz' },
 ];
 
-const NICKNAME_STORAGE_KEY = 'playtogether_nickname';
-
-function loadSavedNickname(): string {
-  try {
-    return window.sessionStorage.getItem(NICKNAME_STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function saveNickname(value: string): void {
-  try {
-    const clean = value.trim().slice(0, 32);
-    if (clean) {
-      window.sessionStorage.setItem(NICKNAME_STORAGE_KEY, clean);
-    } else {
-      window.sessionStorage.removeItem(NICKNAME_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export function RoomLobby({
   gameId,
   initialInvite,
   onClearInitialInvite,
   onEnterRoom,
 }: RoomLobbyProps) {
-  const { user, firebaseUser, loading, authError, showBrowserFallback, ensureSignedIn } =
-    useAuth();
+  const {
+    user,
+    firebaseUser,
+    profile,
+    loading,
+    authError,
+    showBrowserFallback,
+    ensureSignedIn,
+    updateProfile,
+  } = useAuth();
   const gameMeta = GAME_CATALOG.find((g) => g.id === gameId) ?? GAME_CATALOG[0];
 
   const [visibility, setVisibility] = useState<RoomVisibility>('private');
   const [title, setTitle] = useState('');
-  const [nickname, setNickname] = useState(loadSavedNickname);
-  const nicknameRef = useRef(nickname);
   const handledInviteKeyRef = useRef<string | null>(null);
   const [maxPlayers, setMaxPlayers] = useState(2);
   const [language, setLanguage] = useState<Language>('tr');
@@ -91,20 +84,9 @@ export function RoomLobby({
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    nicknameRef.current = nickname;
-  }, [nickname]);
-
-  // Prefill nickname from active identity once if user hasn't picked one yet
-  useEffect(() => {
-    if (!user?.displayName || nickname.trim()) return;
-    setNickname(user.displayName.slice(0, 32));
-  }, [user?.displayName, nickname]);
-
-  const handleNicknameChange = (next: string) => {
-    setNickname(next);
-    saveNickname(next);
-  };
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalBusy, setProfileModalBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingLobbyAction | null>(null);
 
   const fetchGuestPublicRooms = useCallback(async () => {
     setRoomsLoading(true);
@@ -171,7 +153,86 @@ export function RoomLobby({
     return () => unsub();
   }, [firebaseUser, loading, gameMeta.id, fetchGuestPublicRooms]);
 
-  // Handle invite deep-link (?room=...&invite=...) or sessionStorage reconnect once per invite key (no double join race)
+  const executeCreateRoom = useCallback(
+    async (activeProfile: PlayerProfile) => {
+      setError(null);
+      setSubmitting(true);
+      try {
+        const identity = await ensureSignedIn(activeProfile.displayName, {
+          avatar: activeProfile.avatar,
+          color: activeProfile.color,
+        });
+        if (!identity) return;
+
+        const res = await createRoomApi({
+          gameId: gameMeta.id,
+          title: title.trim() || undefined,
+          visibility,
+          maxPlayers,
+          language,
+          turnDurationSec,
+          displayName: activeProfile.displayName,
+          avatar: activeProfile.avatar,
+          color: activeProfile.color,
+        });
+        onEnterRoom(res.room, res.inviteToken);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Oda oluşturulamadı.');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [ensureSignedIn, gameMeta.id, language, maxPlayers, onEnterRoom, title, turnDurationSec, visibility],
+  );
+
+  const executeJoinRoom = useCallback(
+    async (
+      roomId: string,
+      inviteToken: string | null,
+      activeProfile: PlayerProfile,
+      options?: { isCodeJoin?: boolean; clearInitial?: boolean },
+    ) => {
+      setError(null);
+      if (options?.isCodeJoin) {
+        setJoinCodeBusy(true);
+      } else {
+        setJoiningId(roomId);
+      }
+      try {
+        const identity = await ensureSignedIn(
+          activeProfile.configured ? activeProfile.displayName : undefined,
+          { avatar: activeProfile.avatar, color: activeProfile.color },
+        );
+        if (!identity) return;
+        const res = await joinRoomApi(
+          roomId,
+          inviteToken,
+          activeProfile.configured ? activeProfile.displayName : identity.displayName,
+          { avatar: activeProfile.avatar, color: activeProfile.color },
+        );
+        if (options?.isCodeJoin) setJoinCodeInput('');
+        if (options?.clearInitial) onClearInitialInvite();
+        onEnterRoom(res.room, res.inviteToken);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Bu özel odaya katılmak için geçerli bir davet linki gerekiyor.',
+        );
+        if (options?.clearInitial) onClearInitialInvite();
+      } finally {
+        if (options?.isCodeJoin) {
+          setJoinCodeBusy(false);
+        } else {
+          setJoiningId(null);
+        }
+      }
+    },
+    [ensureSignedIn, onClearInitialInvite, onEnterRoom],
+  );
+
+  // Handle invite deep-link (?room=...&invite=...) once per invite key:
+  // brand-new visitors pick their name & avatar instead of silently joining as "Oyuncu".
   useEffect(() => {
     if (!initialInvite || loading) return;
 
@@ -179,83 +240,43 @@ export function RoomLobby({
     if (handledInviteKeyRef.current === inviteKey) return;
     handledInviteKeyRef.current = inviteKey;
 
-    let cancelled = false;
-    (async () => {
-      setJoiningId(initialInvite.roomId);
-      setError(null);
-      try {
-        const desiredName = nicknameRef.current.trim() || undefined;
-        const identity = await ensureSignedIn(desiredName);
-        if (!identity || cancelled) return;
-        const res = await joinRoomApi(
-          initialInvite.roomId,
-          initialInvite.inviteToken,
-          desiredName || identity.displayName,
-        );
-        if (!cancelled) {
-          onClearInitialInvite();
-          onEnterRoom(res.room, res.inviteToken);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Bu özel odaya katılmak için geçerli bir davet linki gerekiyor.',
-          );
-          onClearInitialInvite();
-        }
-      } finally {
-        if (!cancelled) setJoiningId(null);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [initialInvite, loading, ensureSignedIn, onClearInitialInvite, onEnterRoom]);
-
-  const handleCreateRoom = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      const identity = await ensureSignedIn(nickname.trim() || undefined);
-      if (!identity) return;
-
-      const res = await createRoomApi({
-        gameId: gameMeta.id,
-        title: title.trim() || undefined,
-        visibility,
-        maxPlayers,
-        language,
-        turnDurationSec,
-        displayName: nickname.trim() || identity.displayName,
+    const hasRememberedAccess = Boolean(getRememberedRoomToken(initialInvite.roomId));
+    if (!profile.configured && !hasRememberedAccess) {
+      setPendingAction({
+        kind: 'join-invite',
+        roomId: initialInvite.roomId,
+        inviteToken: initialInvite.inviteToken,
+        clearInitial: true,
       });
-      onEnterRoom(res.room, res.inviteToken);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Oda oluşturulamadı.');
-    } finally {
-      setSubmitting(false);
+      setProfileModalOpen(true);
+      return;
     }
+
+    void executeJoinRoom(initialInvite.roomId, initialInvite.inviteToken, profile, {
+      clearInitial: true,
+    });
+  }, [initialInvite, loading, profile, executeJoinRoom]);
+
+  const handleCreateRoom = (e: FormEvent) => {
+    e.preventDefault();
+    if (!isValidPlayerName(profile.displayName) || !profile.configured) {
+      setPendingAction({ kind: 'create' });
+      setProfileModalOpen(true);
+      return;
+    }
+    void executeCreateRoom(profile);
   };
 
-  const handleJoinPublic = async (roomId: string) => {
-    setError(null);
-    setJoiningId(roomId);
-    try {
-      const identity = await ensureSignedIn(nickname.trim() || undefined);
-      if (!identity) return;
-      const res = await joinRoomApi(roomId, null, nickname.trim() || identity.displayName);
-      onEnterRoom(res.room, res.inviteToken);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Odaya katılınamadı.');
-    } finally {
-      setJoiningId(null);
+  const handleJoinPublic = (roomId: string) => {
+    if (!isValidPlayerName(profile.displayName) || !profile.configured) {
+      setPendingAction({ kind: 'join-public', roomId });
+      setProfileModalOpen(true);
+      return;
     }
+    void executeJoinRoom(roomId, null, profile);
   };
 
-  const handleJoinByCodeOrLink = async (e: FormEvent) => {
+  const handleJoinByCodeOrLink = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     const parsed = parseInviteInput(joinCodeInput);
@@ -263,24 +284,77 @@ export function RoomLobby({
       setError('Lütfen geçerli bir oda kodu veya davet linki yapıştırın.');
       return;
     }
+    if (!isValidPlayerName(profile.displayName) || !profile.configured) {
+      setPendingAction({
+        kind: 'join-code',
+        roomId: parsed.roomId,
+        inviteToken: parsed.inviteToken,
+      });
+      setProfileModalOpen(true);
+      return;
+    }
+    void executeJoinRoom(parsed.roomId, parsed.inviteToken, profile, { isCodeJoin: true });
+  };
 
-    setJoinCodeBusy(true);
+  const handleSaveProfileModal = async (input: {
+    displayName: string;
+    avatar: string;
+    color: string;
+  }) => {
+    setProfileModalBusy(true);
     try {
-      const identity = await ensureSignedIn(nickname.trim() || undefined);
-      if (!identity) return;
-      const res = await joinRoomApi(
-        parsed.roomId,
-        parsed.inviteToken,
-        nickname.trim() || identity.displayName,
-      );
-      setJoinCodeInput('');
-      onEnterRoom(res.room, res.inviteToken);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Odaya katılınamadı.');
+      const saved = await updateProfile(input);
+      const nextAction = pendingAction;
+      setProfileModalOpen(false);
+      setPendingAction(null);
+
+      if (!nextAction) return;
+      if (nextAction.kind === 'create') {
+        await executeCreateRoom(saved);
+      } else if (nextAction.kind === 'join-public') {
+        await executeJoinRoom(nextAction.roomId, null, saved);
+      } else if (nextAction.kind === 'join-invite') {
+        await executeJoinRoom(nextAction.roomId, nextAction.inviteToken, saved, {
+          clearInitial: nextAction.clearInitial,
+        });
+      } else if (nextAction.kind === 'join-code') {
+        await executeJoinRoom(nextAction.roomId, nextAction.inviteToken, saved, {
+          isCodeJoin: true,
+        });
+      }
     } finally {
-      setJoinCodeBusy(false);
+      setProfileModalBusy(false);
     }
   };
+
+  const modalCopy = (() => {
+    if (pendingAction?.kind === 'join-invite') {
+      return {
+        title: 'Odaya Davet Edildin',
+        subtitle: 'Odaya katılmadan önce oyuncu adını ve avatarını seç.',
+        submitLabel: 'Odaya Katıl',
+      };
+    }
+    if (pendingAction?.kind === 'create') {
+      return {
+        title: 'Önce Profilini Oluştur',
+        subtitle: 'Odayı kurmadan önce oyuncu adını ve avatarını seç.',
+        submitLabel: 'Kaydet ve Oda Kur',
+      };
+    }
+    if (pendingAction?.kind === 'join-public' || pendingAction?.kind === 'join-code') {
+      return {
+        title: 'Odaya Katılmadan Önce',
+        subtitle: 'Diğer oyuncuların seni tanıması için adını ve avatarını seç.',
+        submitLabel: 'Kaydet ve Katıl',
+      };
+    }
+    return {
+      title: 'Oyuncu Profilin',
+      subtitle: 'Odada ve skor tablosunda görünecek oyuncu adını ve avatarını seç.',
+      submitLabel: 'Profili Kaydet',
+    };
+  })();
 
   return (
     <main className="main-content rooms-page">
@@ -296,6 +370,33 @@ export function RoomLobby({
               </p>
             </div>
           </div>
+
+          <button
+            id="lobby-edit-profile-btn"
+            type="button"
+            className={`profile-banner-card ${!profile.configured ? 'needs-setup' : ''}`}
+            onClick={() => {
+              setPendingAction(null);
+              setProfileModalOpen(true);
+            }}
+          >
+            <span
+              className="profile-banner-avatar"
+              style={{ backgroundColor: profile.color }}
+              aria-hidden="true"
+            >
+              {profile.avatar}
+            </span>
+            <span className="profile-banner-meta">
+              <small className="profile-banner-label">Oyuncu Profilin</small>
+              <strong className="profile-banner-name">
+                {profile.configured ? profile.displayName : 'Ad & Avatar Seç'}
+              </strong>
+            </span>
+            <span className="profile-banner-edit" aria-hidden="true">
+              <Pencil size={15} />
+            </span>
+          </button>
         </div>
 
         {(error || authError) && (
@@ -324,21 +425,6 @@ export function RoomLobby({
             <h2 style={{ fontSize: '1.22rem', marginBottom: 14 }}>Yeni Oda Kur</h2>
 
             <form onSubmit={handleCreateRoom}>
-              <div className="setup-group">
-                <label htmlFor="player-nickname-input" className="setup-label">
-                  Oyun İçi Adın (İsteğe Bağlı)
-                </label>
-                <div className="player-name-field">
-                  <input
-                    id="player-nickname-input"
-                    type="text"
-                    maxLength={32}
-                    placeholder="Örn: Oyuncu Adı"
-                    value={nickname}
-                    onChange={(e) => handleNicknameChange(e.target.value)}
-                  />
-                </div>
-              </div>
 
               <div className="setup-group">
                 <span className="setup-label">Oda Gizliliği</span>
@@ -583,6 +669,24 @@ export function RoomLobby({
           </div>
         </div>
       </div>
+
+      <PlayerProfileModal
+        open={profileModalOpen}
+        title={modalCopy.title}
+        subtitle={modalCopy.subtitle}
+        submitLabel={modalCopy.submitLabel}
+        allowClose={true}
+        initialProfile={profile}
+        busy={profileModalBusy}
+        onSave={handleSaveProfileModal}
+        onClose={() => {
+          if (pendingAction?.kind === 'join-invite') {
+            onClearInitialInvite();
+          }
+          setProfileModalOpen(false);
+          setPendingAction(null);
+        }}
+      />
     </main>
   );
 }

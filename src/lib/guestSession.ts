@@ -25,6 +25,8 @@ function parseSession(raw: string | null): GuestSessionResponse | null {
       displayName: parsed.displayName,
       token: parsed.token,
       expiresAt: parsed.expiresAt,
+      ...(typeof parsed.avatar === 'string' && parsed.avatar ? { avatar: parsed.avatar } : {}),
+      ...(typeof parsed.color === 'string' && parsed.color ? { color: parsed.color } : {}),
     };
   } catch {
     return null;
@@ -167,15 +169,23 @@ let inFlightSession: Promise<GuestSessionResponse> | null = null;
 export async function ensureGuestSession(
   preferredDisplayName?: string,
   roomId?: string,
+  profile?: { avatar?: string; color?: string },
 ): Promise<GuestSessionResponse> {
-  const cleanName = preferredDisplayName?.trim().slice(0, 32) || '';
+  const cleanName = preferredDisplayName?.replace(/\s+/g, ' ').trim().slice(0, 24) || '';
+  const cleanAvatar = profile?.avatar?.trim() || '';
+  const cleanColor = profile?.color?.trim() || '';
   const rememberedRoomToken = getRememberedRoomToken(roomId);
   const cached = loadCachedGuestSession();
 
   const isFresh =
     cached !== null && cached.expiresAt > Date.now() + REFRESH_MARGIN_MS;
 
-  if (isFresh && (!cleanName || cached.displayName === cleanName)) {
+  if (
+    isFresh &&
+    (!cleanName || cached.displayName === cleanName) &&
+    (!cleanAvatar || cached.avatar === cleanAvatar) &&
+    (!cleanColor || cached.color === cleanColor)
+  ) {
     return cached;
   }
 
@@ -184,6 +194,10 @@ export async function ensureGuestSession(
   }
 
   const refreshBearer = cached?.token ?? rememberedRoomToken ?? null;
+  const bodyPayload: Record<string, string> = {};
+  if (cleanName) bodyPayload.displayName = cleanName;
+  if (cleanAvatar) bodyPayload.avatar = cleanAvatar;
+  if (cleanColor) bodyPayload.color = cleanColor;
 
   inFlightSession = (async () => {
     const res = await fetch('/api/guest/session', {
@@ -192,7 +206,7 @@ export async function ensureGuestSession(
         'Content-Type': 'application/json',
         ...(refreshBearer ? { Authorization: `Bearer ${refreshBearer}` } : {}),
       },
-      body: JSON.stringify(cleanName ? { displayName: cleanName } : {}),
+      body: JSON.stringify(bodyPayload),
     });
 
     if (!res.ok) {
@@ -220,11 +234,12 @@ export async function ensureGuestSession(
 export async function getGuestTokenForRoom(
   preferredDisplayName?: string,
   roomId?: string,
+  profile?: { avatar?: string; color?: string },
 ): Promise<string> {
   const remembered = getRememberedRoomToken(roomId);
   if (remembered) {
     return remembered;
   }
-  const session = await ensureGuestSession(preferredDisplayName, roomId);
+  const session = await ensureGuestSession(preferredDisplayName, roomId, profile);
   return session.token;
 }

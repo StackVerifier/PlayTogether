@@ -293,6 +293,8 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
       req.caller = {
         uid: verified.uid,
         displayName: verified.displayName,
+        ...(verified.avatar ? { avatar: verified.avatar } : {}),
+        ...(verified.color ? { color: verified.color } : {}),
       };
       next();
       return;
@@ -354,12 +356,28 @@ app.post(
           : null;
 
       const requestedName =
-        typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 32) : '';
+        typeof req.body?.displayName === 'string'
+          ? req.body.displayName.replace(/\s+/g, ' ').trim().slice(0, 24)
+          : '';
+      const requestedAvatar =
+        typeof req.body?.avatar === 'string' ? req.body.avatar.trim() : undefined;
+      const requestedColor =
+        typeof req.body?.color === 'string' ? req.body.color.trim() : undefined;
+
       const uid = existing ? existing.uid : generateGuestUid();
       const displayName = requestedName || existing?.displayName || 'Oyuncu';
+      const avatar = requestedAvatar ?? existing?.avatar;
+      const color = requestedColor ?? existing?.color;
 
-      const { token, expiresAt } = createGuestToken({ uid, displayName }, secret);
-      const payload: GuestSessionResponse = { uid, displayName, token, expiresAt };
+      const { token, expiresAt } = createGuestToken({ uid, displayName, avatar, color }, secret);
+      const payload: GuestSessionResponse = {
+        uid,
+        displayName,
+        token,
+        expiresAt,
+        ...(avatar ? { avatar } : {}),
+        ...(color ? { color } : {}),
+      };
       res.json(payload);
     } catch (err) {
       handleApiError(res, err);
@@ -407,7 +425,24 @@ app.post(
         roomId,
         req.body?.inviteToken,
         req.body?.displayName,
+        req.body?.avatar,
+        req.body?.color,
       );
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/rooms/:roomId/profile',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.action),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const result = await roomService.updateMemberProfile(req.caller!, roomId, req.body ?? {});
       res.json(result);
     } catch (err) {
       handleApiError(res, err);

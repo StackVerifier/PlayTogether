@@ -1,6 +1,7 @@
-import { Gamepad2, LogIn, LogOut, Menu, Search, X } from 'lucide-react';
+import { Gamepad2, LogIn, LogOut, Menu, Pencil, Search, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../lib/authContext';
+import { PlayerProfileModal } from './PlayerProfileModal';
 
 export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game';
 
@@ -10,9 +11,11 @@ interface NavbarProps {
 }
 
 export function Navbar({ route, onNavigate }: NavbarProps) {
-  const { user, signInWithGoogle, logout } = useAuth();
+  const { user, profile, signInWithGoogle, updateProfile, logout } = useAuth();
   const [searchValue, setSearchValue] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
 
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
@@ -25,8 +28,24 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
     setMenuOpen(false);
   };
 
-  const displayName = user?.displayName || 'Oyuncu';
-  const initials = displayName.slice(0, 2).toLocaleUpperCase('tr-TR');
+  const displayName = profile.configured
+    ? profile.displayName
+    : user?.displayName || 'Ad & Avatar Seç';
+  const canEditInNavbar = route !== 'word-game';
+
+  const handleSaveProfile = async (input: {
+    displayName: string;
+    avatar: string;
+    color: string;
+  }) => {
+    setProfileBusy(true);
+    try {
+      await updateProfile(input);
+      setProfileModalOpen(false);
+    } finally {
+      setProfileBusy(false);
+    }
+  };
 
   return (
     <header className="navbar">
@@ -84,36 +103,69 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
             />
           </form>
 
-          {user ? (
-            <div className="nav-auth-chip">
-              {user.photoURL ? (
-                <img src={user.photoURL} alt="" className="nav-user-avatar" />
-              ) : (
-                <span className="nav-user-avatar">{initials}</span>
-              )}
-              <span className="nav-user-name">
-                {displayName}
-                {user.isGuest && (
-                  <small style={{ marginLeft: 5, opacity: 0.7, fontWeight: 600 }}>(Misafir)</small>
+          <div className="nav-auth-chip">
+            {canEditInNavbar ? (
+              <button
+                id="nav-profile-btn"
+                type="button"
+                className="nav-profile-trigger"
+                onClick={() => setProfileModalOpen(true)}
+                aria-label="Oyuncu adını ve avatarını düzenle"
+              >
+                {user?.photoURL && !profile.configured ? (
+                  <img src={user.photoURL} alt="" className="nav-user-avatar" />
+                ) : (
+                  <span
+                    className="nav-user-avatar"
+                    style={{ backgroundColor: profile.color }}
+                    aria-hidden="true"
+                  >
+                    {profile.avatar}
+                  </span>
                 )}
-              </span>
-              {!(user.isGuest && route === 'word-game') && (
-                <button
-                  id="nav-logout-btn"
-                  type="button"
-                  aria-label={user.isGuest ? 'Misafir oturumunu sıfırla' : 'Çıkış yap'}
-                  onClick={logout}
-                  style={{ display: 'grid', placeItems: 'center', padding: 4, color: 'var(--ink-500)' }}
-                >
-                  <LogOut size={16} />
-                </button>
-              )}
-            </div>
-          ) : (
+                <span className="nav-user-name">
+                  {displayName}
+                  {user?.isGuest && profile.configured && (
+                    <small style={{ marginLeft: 5, opacity: 0.7, fontWeight: 600 }}>(Misafir)</small>
+                  )}
+                </span>
+                <Pencil size={13} className="nav-profile-edit-icon" aria-hidden="true" />
+              </button>
+            ) : (
+              <>
+                {user?.photoURL && !profile.configured ? (
+                  <img src={user.photoURL} alt="" className="nav-user-avatar" />
+                ) : (
+                  <span
+                    className="nav-user-avatar"
+                    style={{ backgroundColor: profile.color }}
+                    aria-hidden="true"
+                  >
+                    {profile.avatar}
+                  </span>
+                )}
+                <span className="nav-user-name">{displayName}</span>
+              </>
+            )}
+
+            {user && !(user.isGuest && route === 'word-game') && (
+              <button
+                id="nav-logout-btn"
+                type="button"
+                aria-label={user.isGuest ? 'Misafir oturumunu sıfırla' : 'Çıkış yap'}
+                onClick={logout}
+                style={{ display: 'grid', placeItems: 'center', padding: 4, color: 'var(--ink-500)' }}
+              >
+                <LogOut size={16} />
+              </button>
+            )}
+          </div>
+
+          {!user && (
             <button
               id="nav-signin-btn"
               type="button"
-              className="btn btn-soft btn-sm"
+              className="btn btn-soft btn-sm desktop-only-btn"
               onClick={signInWithGoogle}
             >
               <LogIn size={16} />
@@ -169,6 +221,17 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           </form>
         </div>
       )}
+
+      <PlayerProfileModal
+        open={profileModalOpen}
+        title="Oyuncu Profilin"
+        subtitle="Odada ve skor tablosunda görünecek oyuncu adını ve avatarını seç."
+        submitLabel="Profili Kaydet"
+        initialProfile={profile}
+        busy={profileBusy}
+        onSave={handleSaveProfile}
+        onClose={() => setProfileModalOpen(false)}
+      />
     </header>
   );
 }

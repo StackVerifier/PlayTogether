@@ -14,6 +14,7 @@ import {
   LogOut,
   MessageSquare,
   Package,
+  Pencil,
   Play,
   RefreshCw,
   Settings,
@@ -43,6 +44,7 @@ import {
   joinRoomApi,
   leaveRoomApi,
   roomActionApi,
+  updateRoomProfileApi,
   type ApiError,
   type ChatMessageDoc,
   type PlayerRackDoc,
@@ -50,6 +52,7 @@ import {
 } from '../../lib/roomApi';
 import { subscribeRoomStream } from '../../lib/roomStream';
 
+import { PlayerProfileModal } from '../PlayerProfileModal';
 import { MiniChat } from '../rooms/MiniChat';
 import { GameBoard } from './GameBoard';
 import { GameOverModal } from './GameOverModal';
@@ -96,7 +99,7 @@ export function WordGamePage({
   initialInviteToken,
   onExitToLobby,
 }: WordGamePageProps) {
-  const { user, firebaseUser } = useAuth();
+  const { user, firebaseUser, profile, updateProfile } = useAuth();
 
   const [room, setRoom] = useState<RoomDoc>(initialRoom);
   const [myRack, setMyRack] = useState<Tile[]>([]);
@@ -109,6 +112,8 @@ export function WordGamePage({
   const [busy, setBusy] = useState(false);
   const [rejoining, setRejoining] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalBusy, setProfileModalBusy] = useState(false);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
 
   const [infoOpen, setInfoOpen] = useState(false);
@@ -745,6 +750,29 @@ export function WordGamePage({
     }
   };
 
+  const handleSaveRoomProfile = async (input: {
+    displayName: string;
+    avatar: string;
+    color: string;
+  }) => {
+    setProfileModalBusy(true);
+    try {
+      const saved = await updateProfile(input);
+      const res = await updateRoomProfileApi(room.roomId, {
+        displayName: saved.displayName,
+        avatar: saved.avatar,
+        color: saved.color,
+      });
+      setRoom(res.room);
+      setProfileModalOpen(false);
+      setFeedback({ type: 'success', text: 'Oyuncu adın ve avatarın güncellendi.' });
+    } catch (err) {
+      handleActionError(err, 'Profil güncellenemedi.');
+    } finally {
+      setProfileModalBusy(false);
+    }
+  };
+
   const handleRetryRejoin = async () => {
     setRejoining(true);
     try {
@@ -890,6 +918,19 @@ export function WordGamePage({
                 {settingsOpen && (
                   <div className="settings-popover" role="menu">
                     <button
+                      id="settings-edit-profile-btn"
+                      type="button"
+                      className="settings-item"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        setProfileModalOpen(true);
+                      }}
+                    >
+                      <Pencil size={16} />
+                      Ad & Avatar Değiştir
+                    </button>
+
+                    <button
                       type="button"
                       className="settings-item"
                       onClick={() => {
@@ -994,6 +1035,18 @@ export function WordGamePage({
                           {m.uid === room.hostUid ? 'Oda Kurucusu' : 'Oyuncu'}
                         </span>
                       </span>
+                      {m.uid === user?.uid && (
+                        <button
+                          id="waiting-room-edit-profile-btn"
+                          type="button"
+                          className="player-edit-inline-btn"
+                          onClick={() => setProfileModalOpen(true)}
+                          aria-label="Adını ve avatarını düzenle"
+                        >
+                          <Pencil size={13} />
+                          Düzenle
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1473,6 +1526,17 @@ export function WordGamePage({
           onBackToLibrary={handleCloseRoom}
         />
       )}
+
+      <PlayerProfileModal
+        open={profileModalOpen}
+        title="Ad & Avatar Değiştir"
+        subtitle="Yaptığın değişiklik odadaki tüm oyunculara anında yansır."
+        submitLabel="Güncelle"
+        initialProfile={profile}
+        busy={profileModalBusy}
+        onSave={handleSaveRoomProfile}
+        onClose={() => setProfileModalOpen(false)}
+      />
     </main>
   );
 }

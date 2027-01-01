@@ -21,6 +21,13 @@ import {
   ensureGuestSession,
   loadCachedGuestSession,
 } from './guestSession';
+import {
+  isValidPlayerName,
+  loadPlayerProfile,
+  normalizePlayerName,
+  savePlayerProfile,
+  type PlayerProfile,
+} from './playerProfile';
 
 export interface PlayerIdentity {
   uid: string;
@@ -32,11 +39,20 @@ export interface PlayerIdentity {
 interface AuthContextValue {
   user: PlayerIdentity | null;
   firebaseUser: User | null;
+  profile: PlayerProfile;
   loading: boolean;
   authError: string | null;
   showBrowserFallback: boolean;
   signInWithGoogle: () => Promise<PlayerIdentity | null>;
-  ensureSignedIn: (preferredDisplayName?: string) => Promise<PlayerIdentity | null>;
+  ensureSignedIn: (
+    preferredDisplayName?: string,
+    profileOverride?: { avatar?: string; color?: string },
+  ) => Promise<PlayerIdentity | null>;
+  updateProfile: (input: {
+    displayName: string;
+    avatar: string;
+    color: string;
+  }) => Promise<PlayerProfile>;
   logout: () => Promise<void>;
   clearAuthError: () => void;
 }
@@ -50,19 +66,21 @@ const FALLBACK_CODES = new Set([
   'auth/unauthorized-domain',
 ]);
 
-function toGoogleIdentity(fbUser: User): PlayerIdentity {
+function toGoogleIdentity(fbUser: User, profile: PlayerProfile): PlayerIdentity {
   return {
     uid: fbUser.uid,
-    displayName: fbUser.displayName?.trim() || 'Oyuncu',
+    displayName: profile.configured
+      ? profile.displayName
+      : fbUser.displayName?.trim() || profile.displayName || 'Oyuncu',
     isGuest: false,
     photoURL: fbUser.photoURL ?? null,
   };
 }
 
-function toGuestIdentity(session: GuestSessionResponse): PlayerIdentity {
+function toGuestIdentity(session: GuestSessionResponse, profile: PlayerProfile): PlayerIdentity {
   return {
     uid: session.uid,
-    displayName: session.displayName,
+    displayName: profile.configured ? profile.displayName : session.displayName,
     isGuest: true,
     photoURL: null,
   };
@@ -73,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [guestSession, setGuestSession] = useState<GuestSessionResponse | null>(() =>
     loadCachedGuestSession(),
   );
+  const [profile, setProfile] = useState<PlayerProfile>(() => loadPlayerProfile());
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showBrowserFallback, setShowBrowserFallback] = useState(false);
@@ -87,16 +106,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setFirebaseUser(nextUser);
+      if (nextUser?.displayName) {
+        const cleanGoogle = normalizePlayerName(nextUser.displayName);
+        if (isValidPlayerName(cleanGoogle)) {
+          setProfile((prev) =>
+            prev.configured || prev.displayName
+              ? prev
+              : { ...prev, displayName: cleanGoogle },
+          );
+        }
+      }
       setLoading(false);
     });
     return () => unsub();
   }, []);
 
   const user = useMemo<PlayerIdentity | null>(() => {
-    if (firebaseUser) return toGoogleIdentity(firebaseUser);
-    if (guestSession) return toGuestIdentity(guestSession);
+    if (firebaseUser) return toGoogleIdentity(firebaseUser, profile);
+    if (guestSession) return toGuestIdentity(guestSession, profile);
     return null;
-  }, [firebaseUser, guestSession]);
+  }, [firebaseUser, guestSession, profile]);
 
   const signInWithGoogle = useCallback(async (): Promise<PlayerIdentity | null> => {
     setAuthError(null);
@@ -112,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
     try {
       const result = await signInWithPopup(auth, new GoogleAuthProvider());
-      return toGoogleIdentity(result.user);
+      return toGoogleIdentity(result.user, profile);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code ?? '';
       if (isEmbedded || FALLBACK_CODES.has(code)) {
@@ -127,18 +156,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return null;
     }
-  }, []);
+  }, [profile]);
 
   // Zero-friction: never opens a Google popup; uses Firebase user if already signed in, else cached guest session
   const ensureSignedIn = useCallback(
-    async (preferredDisplayName?: string): Promise<PlayerIdentity | null> => {
+    async (
+      preferredDisplayName?: string,
+      profileOverride?: { avatar?: string; color?: string },
+    ): Promise<PlayerIdentity | null> => {
       setAuthError(null);
+      const effectiveName =
+        preferredDisplayName?.trim() || (profile.configured ? profile.displayName : undefined);
+      const effectiveProfile = {
+        avatar: profileOverride?.avatar ?? profile.avatar,
+        color: profileOverride?.color ?? profile.color,
+      };
       if (auth.currentUser) {
-        return toGoogleIdentity(auth.currentUser);
+        return toGoogleIdentity(auth.currentUser, profile);
       }
-      const session = await ensureGuestSession(preferredDisplayName);
+      const session = await ensureGuestSession(effectiveName, undefined, effectiveProfile);
       setGuestSession(session);
-      return toGuestIdentity(session);
+      return toGuestIdentity(session, profile);
+    },
+    [profile],
+  );
+
+  const updateProfile = useCallback(
+    async (input: {
+      displayName: string;
+      avatar: string;
+      color: string;
+    }): Promise<PlayerProfile> => {
+      const saved = savePlayerProfile(input);
+      setProfile(saved);
+      if (!auth.currentUser) {
+        try {
+          const session = await ensureGuestSession(saved.displayName, undefined, {
+            avatar: saved.avatar,
+            color: saved.color,
+          });
+          setGuestSession(session);
+        } catch {
+          // Keep saved local profile even if offline; next API call syncs it
+        }
+      }
+      return saved;
     },
     [],
   );
@@ -163,11 +225,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         firebaseUser,
+        profile,
         loading,
         authError,
         showBrowserFallback,
         signInWithGoogle,
         ensureSignedIn,
+        updateProfile,
         logout,
         clearAuthError,
       }}

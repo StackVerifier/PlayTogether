@@ -12,8 +12,12 @@ import {
 import type { GameState, Language, PlacedTile } from '../src/game/types';
 import {
   COMMAND_ID_PATTERN,
+  MAX_PLAYER_NAME_LENGTH,
+  MIN_PLAYER_NAME_LENGTH,
   ROOM_ID_PATTERN,
   ROOM_STALE_TTL_MS,
+  VALID_AVATAR_COLORS,
+  VALID_AVATAR_ICONS,
   type ChatMessageDoc,
   type PlayerRackDoc,
   type PublicRoomSummary,
@@ -60,6 +64,8 @@ export interface RoomEngineDoc {
 export interface CallerIdentity {
   uid: string;
   displayName: string;
+  avatar?: string;
+  color?: string;
 }
 
 export interface RoomError extends Error {
@@ -143,9 +149,57 @@ function pickMemberColor(existingMembers: RoomMember[]): string {
   return DEFAULT_PLAYER_PRESETS[existingMembers.length % DEFAULT_PLAYER_PRESETS.length].color;
 }
 
+function normalizeNameWhitespace(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_PLAYER_NAME_LENGTH).trim();
+}
+
 export function sanitizeDisplayName(raw: unknown, fallbackIndex: number): string {
-  const clean = typeof raw === 'string' ? raw.trim().slice(0, 32) : '';
-  return clean || `Oyuncu ${fallbackIndex + 1}`;
+  const clean = normalizeNameWhitespace(raw);
+  if (!clean || clean.toLocaleLowerCase('tr-TR') === 'oyuncu') {
+    return `Oyuncu ${fallbackIndex + 1}`;
+  }
+  return clean;
+}
+
+export function dedupeMemberName(
+  desired: string,
+  existingMembers: RoomMember[],
+  excludeUid?: string,
+): string {
+  const used = new Set(
+    existingMembers
+      .filter((m) => m.uid !== excludeUid)
+      .map((m) => m.displayName.toLocaleLowerCase('tr-TR')),
+  );
+  if (!used.has(desired.toLocaleLowerCase('tr-TR'))) {
+    return desired;
+  }
+  let suffixNum = 2;
+  while (suffixNum <= 99) {
+    const suffix = ` (${suffixNum})`;
+    const base = desired.slice(0, Math.max(1, MAX_PLAYER_NAME_LENGTH - suffix.length)).trim();
+    const candidate = `${base}${suffix}`;
+    if (!used.has(candidate.toLocaleLowerCase('tr-TR'))) {
+      return candidate;
+    }
+    suffixNum += 1;
+  }
+  return desired.slice(0, MAX_PLAYER_NAME_LENGTH);
+}
+
+function resolveAvatar(rawAvatar: unknown, displayName: string): string {
+  if (typeof rawAvatar === 'string' && VALID_AVATAR_ICONS.has(rawAvatar)) {
+    return rawAvatar;
+  }
+  return makeAvatar(displayName);
+}
+
+function resolveColor(rawColor: unknown, existingMembers: RoomMember[]): string {
+  if (typeof rawColor === 'string' && VALID_AVATAR_COLORS.has(rawColor)) {
+    return rawColor;
+  }
+  return pickMemberColor(existingMembers);
 }
 
 function isRoomExpired(room: RoomDoc, now: number): boolean {
@@ -298,6 +352,8 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
         language?: unknown;
         turnDurationSec?: number;
         displayName?: unknown;
+        avatar?: unknown;
+        color?: unknown;
       },
     ): Promise<{ room: RoomDoc; inviteToken: string | null }> {
       const gameId = String(input.gameId || '').trim();
@@ -345,8 +401,8 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
       const hostMember: RoomMember = {
         uid: caller.uid,
         displayName,
-        avatar: makeAvatar(displayName),
-        color: DEFAULT_PLAYER_PRESETS[0].color,
+        avatar: resolveAvatar(input.avatar ?? caller.avatar, displayName),
+        color: resolveColor(input.color ?? caller.color, []),
         joinedAt: now,
       };
 
@@ -393,6 +449,8 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
       roomId: string,
       providedInviteToken?: unknown,
       preferredDisplayName?: unknown,
+      preferredAvatar?: unknown,
+      preferredColor?: unknown,
     ): Promise<{ room: RoomDoc; inviteToken: string | null }> {
       const now = nowFn();
       let expired = false;
@@ -440,12 +498,15 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
           typeof preferredDisplayName === 'string' && preferredDisplayName.trim()
             ? preferredDisplayName
             : caller.displayName;
-        const displayName = sanitizeDisplayName(rawName, room.members.length);
+        const displayName = dedupeMemberName(
+          sanitizeDisplayName(rawName, room.members.length),
+          room.members,
+        );
         const newMember: RoomMember = {
           uid: caller.uid,
           displayName,
-          avatar: makeAvatar(displayName),
-          color: pickMemberColor(room.members),
+          avatar: resolveAvatar(preferredAvatar ?? caller.avatar, displayName),
+          color: resolveColor(preferredColor ?? caller.color, room.members),
           joinedAt: now,
         };
 
@@ -897,6 +958,119 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
         await tx.saveRoom({ ...room, messageCount: currentCount + 1, expiresAt: now + ROOM_STALE_TTL_MS });
         await tx.addMessage(msg);
         return msg;
+      });
+    },
+
+    async updateMemberProfile(
+      caller: CallerIdentity,
+      roomId: string,
+      input: {
+        displayName?: unknown;
+        avatar?: unknown;
+        color?: unknown;
+      },
+    ): Promise<{ room: RoomDoc }> {
+      const cleanName = normalizeNameWhitespace(input?.displayName);
+      if (
+        cleanName.length < MIN_PLAYER_NAME_LENGTH ||
+        cleanName.length > MAX_PLAYER_NAME_LENGTH ||
+        cleanName.toLocaleLowerCase('tr-TR') === 'oyuncu'
+      ) {
+        throw makeRoomError(
+          400,
+          'INVALID_NAME',
+          `Lütfen ${MIN_PLAYER_NAME_LENGTH}–${MAX_PLAYER_NAME_LENGTH} karakter arası özel bir oyuncu adı girin.`,
+        );
+      }
+
+      if (input.avatar !== undefined && input.avatar !== null) {
+        if (typeof input.avatar !== 'string' || !VALID_AVATAR_ICONS.has(input.avatar)) {
+          throw makeRoomError(400, 'INVALID_AVATAR', 'Geçersiz avatar seçimi.');
+        }
+      }
+
+      if (input.color !== undefined && input.color !== null) {
+        if (typeof input.color !== 'string' || !VALID_AVATAR_COLORS.has(input.color)) {
+          throw makeRoomError(400, 'INVALID_COLOR', 'Geçersiz avatar rengi.');
+        }
+      }
+
+      const now = nowFn();
+      return withTx(async (tx) => {
+        const room = await tx.getRoom(roomId);
+        if (!room) {
+          throw makeRoomError(404, 'ROOM_NOT_FOUND', 'Oda bulunamadı veya kapatılıp silinmiş.');
+        }
+        if (isRoomExpired(room, now)) {
+          throw makeRoomError(404, 'ROOM_NOT_FOUND', 'Odanın süresi dolduğu için kapatıldı.');
+        }
+        if (!room.memberIds.includes(caller.uid)) {
+          throw makeRoomError(403, 'NOT_A_MEMBER', 'Bu odaya üye değilsiniz.');
+        }
+
+        const dedupedName = dedupeMemberName(cleanName, room.members, caller.uid);
+        const existingMember = room.members.find((m) => m.uid === caller.uid);
+        const nextAvatar =
+          typeof input.avatar === 'string'
+            ? input.avatar
+            : existingMember?.avatar && VALID_AVATAR_ICONS.has(existingMember.avatar)
+              ? existingMember.avatar
+              : makeAvatar(dedupedName);
+        const nextColor =
+          typeof input.color === 'string'
+            ? input.color
+            : existingMember?.color ?? pickMemberColor(room.members);
+
+        const nextMembers = room.members.map((m) =>
+          m.uid === caller.uid
+            ? {
+                ...m,
+                displayName: dedupedName,
+                avatar: nextAvatar,
+                color: nextColor,
+              }
+            : m,
+        );
+
+        let nextGameState = room.gameState;
+        if (room.gameState) {
+          nextGameState = {
+            ...room.gameState,
+            players: room.gameState.players.map((p) =>
+              p.id === caller.uid
+                ? {
+                    ...p,
+                    name: dedupedName,
+                    avatar: nextAvatar,
+                    color: nextColor,
+                  }
+                : p,
+            ),
+            ...(room.gameState.startingDraw
+              ? {
+                  startingDraw: room.gameState.startingDraw.map((entry) =>
+                    entry.playerId === caller.uid
+                      ? { ...entry, playerName: dedupedName }
+                      : entry,
+                  ),
+                }
+              : {}),
+          };
+        }
+
+        const updated: RoomDoc = {
+          ...room,
+          members: nextMembers,
+          gameState: nextGameState,
+          version: (room.version ?? 1) + 1,
+          // Preserve turnStartedAt so editing a profile never resets the turn timer
+          turnStartedAt: room.turnStartedAt ?? null,
+          expiresAt: now + ROOM_STALE_TTL_MS,
+          updatedAt: now,
+        };
+
+        await tx.saveRoom(updated);
+        return { room: updated };
       });
     },
   };

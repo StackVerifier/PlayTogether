@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createRateLimiter } from '../../../server/rateLimit';
 import {
   createRoomService,
+  type CallerIdentity,
   type ChatMessageDoc,
   type PlayerRackDoc,
   type RoomDoc,
@@ -552,5 +553,119 @@ describe('roomService (Phase 0: contracts, invite security, public lobby, lifecy
     assertNoUndefined(rooms.get(room.roomId), 'room.timeout');
     assertNoUndefined(engineStates.get(room.roomId), 'engine.timeout');
     for (const [k, r] of racks.entries()) assertNoUndefined(r, `rack.timeout.${k}`);
+  });
+
+  it('stores custom avatar/color, disambiguates duplicate names, and avoids identical generic Oyuncu labels', async () => {
+    const { repo } = createMemoryRepo();
+    const svc = createRoomService(repo);
+
+    // Custom avatar + color on create
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 4,
+      displayName: '  Deniz  ',
+      avatar: '🦊',
+      color: '#C4633E',
+    });
+    expect(room.members[0].displayName).toBe('Deniz');
+    expect(room.members[0].avatar).toBe('🦊');
+    expect(room.members[0].color).toBe('#C4633E');
+
+    // Duplicate name gets disambiguated cleanly
+    const afterGuest = await svc.joinRoom(guest, room.roomId, null, 'Deniz', '🦉', '#4E47A8');
+    expect(afterGuest.room.members[1].displayName).toBe('Deniz (2)');
+    expect(afterGuest.room.members[1].avatar).toBe('🦉');
+    expect(afterGuest.room.members[1].color).toBe('#4E47A8');
+
+    // Empty / generic 'Oyuncu' falls back to numbered Oyuncu N
+    const genericCaller1: CallerIdentity = { uid: 'u_gen1', displayName: 'Oyuncu' };
+    const genericCaller2: CallerIdentity = { uid: 'u_gen2', displayName: '' };
+    const afterGen1 = await svc.joinRoom(genericCaller1, room.roomId, null, 'oyuncu');
+    const afterGen2 = await svc.joinRoom(genericCaller2, room.roomId, null, '  ');
+    expect(afterGen1.room.members[2].displayName).toBe('Oyuncu 3');
+    expect(afterGen2.room.members[3].displayName).toBe('Oyuncu 4');
+  });
+
+  it('updates member profile across room.members and active gameState while preserving turnStartedAt', async () => {
+    let now = 2_000_000;
+    const { repo } = createMemoryRepo();
+    const svc = createRoomService(repo, () => now);
+
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 2,
+      turnDurationSec: 60,
+      displayName: 'Mert',
+      avatar: '🦁',
+      color: '#B37B18',
+    });
+    await svc.joinRoom(guest, room.roomId, null, 'Zeynep', '🐱', '#BE4E5D');
+    const started = await svc.performAction(host, room.roomId, { type: 'start' });
+    const initialTurnStart = started.room.turnStartedAt;
+
+    now += 25_000;
+    const updated = await svc.updateMemberProfile(guest, room.roomId, {
+      displayName: '  Zeynep   Kaya ',
+      avatar: '🦋',
+      color: '#3B6E9C',
+    });
+
+    // Preserves turnStartedAt and increments version
+    expect(updated.room.turnStartedAt).toBe(initialTurnStart);
+    expect(updated.room.version).toBe(started.room.version + 1);
+
+    // Syncs room.members
+    const member = updated.room.members.find((m) => m.uid === guest.uid);
+    expect(member).toMatchObject({
+      displayName: 'Zeynep Kaya',
+      avatar: '🦋',
+      color: '#3B6E9C',
+    });
+
+    // Syncs gameState.players and startingDraw
+    const gsPlayer = updated.room.gameState?.players.find((p) => p.id === guest.uid);
+    expect(gsPlayer).toMatchObject({
+      name: 'Zeynep Kaya',
+      avatar: '🦋',
+      color: '#3B6E9C',
+    });
+    const drawEntry = updated.room.gameState?.startingDraw?.find((d) => d.playerId === guest.uid);
+    if (drawEntry) {
+      expect(drawEntry.playerName).toBe('Zeynep Kaya');
+    }
+
+    // Disambiguates when renaming to existing member's name
+    const collision = await svc.updateMemberProfile(guest, room.roomId, {
+      displayName: 'mert',
+      avatar: '🐼',
+      color: '#2E5B4F',
+    });
+    expect(collision.room.members.find((m) => m.uid === guest.uid)?.displayName).toBe('mert (2)');
+
+    // Rejects non-members, generic 'Oyuncu', too-short names, and invalid avatars
+    await expect(
+      svc.updateMemberProfile(third, room.roomId, {
+        displayName: 'Selin',
+        avatar: '🦄',
+        color: '#6E4BA8',
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'NOT_A_MEMBER' });
+
+    await expect(
+      svc.updateMemberProfile(host, room.roomId, { displayName: 'Oyuncu' }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_NAME' });
+
+    await expect(
+      svc.updateMemberProfile(host, room.roomId, { displayName: 'A' }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_NAME' });
+
+    await expect(
+      svc.updateMemberProfile(host, room.roomId, {
+        displayName: 'Mert',
+        avatar: 'not-an-avatar',
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_AVATAR' });
   });
 });

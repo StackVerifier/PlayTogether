@@ -15,6 +15,8 @@ import {
   type RoomSnapshotResponse,
   type RoomStatus,
   type RoomVisibility,
+  type UpdateProfileRequest,
+  type UpdateProfileResponse,
 } from '../shared/roomContracts';
 import { auth } from './firebase';
 import { getGuestTokenForRoom, rememberRoomToken } from './guestSession';
@@ -36,6 +38,8 @@ export type {
   RoomSnapshotResponse,
   RoomStatus,
   RoomVisibility,
+  UpdateProfileRequest,
+  UpdateProfileResponse,
 };
 
 export interface ApiError extends Error {
@@ -64,12 +68,13 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
 export async function getAuthBearerToken(
   preferredDisplayName?: string,
   roomId?: string,
+  profile?: { avatar?: string; color?: string },
 ): Promise<string> {
   const firebaseUser = auth.currentUser;
   if (firebaseUser) {
     return firebaseUser.getIdToken();
   }
-  return getGuestTokenForRoom(preferredDisplayName, roomId);
+  return getGuestTokenForRoom(preferredDisplayName, roomId, profile);
 }
 
 async function authFetchWithToken<T>(
@@ -77,8 +82,9 @@ async function authFetchWithToken<T>(
   init: RequestInit = {},
   preferredDisplayName?: string,
   roomId?: string,
+  profile?: { avatar?: string; color?: string },
 ): Promise<{ data: T; token: string }> {
-  const token = await getAuthBearerToken(preferredDisplayName, roomId);
+  const token = await getAuthBearerToken(preferredDisplayName, roomId, profile);
   const res = await fetch(url, {
     ...init,
     headers: {
@@ -100,8 +106,9 @@ async function authFetch<T>(
   init: RequestInit = {},
   preferredDisplayName?: string,
   roomId?: string,
+  profile?: { avatar?: string; color?: string },
 ): Promise<T> {
-  const { data } = await authFetchWithToken<T>(url, init, preferredDisplayName, roomId);
+  const { data } = await authFetchWithToken<T>(url, init, preferredDisplayName, roomId, profile);
   return data;
 }
 
@@ -127,6 +134,8 @@ export async function createRoomApi(input: CreateRoomRequest): Promise<CreateRoo
       body: JSON.stringify(input),
     },
     input.displayName,
+    undefined,
+    { avatar: input.avatar, color: input.color },
   );
   if (token.startsWith('gt.')) {
     rememberRoomToken(data.room.roomId, token);
@@ -138,6 +147,7 @@ export async function joinRoomApi(
   roomId: string,
   inviteToken?: string | null,
   displayName?: string,
+  profile?: { avatar?: string; color?: string },
 ): Promise<JoinRoomResponse> {
   const { data, token } = await authFetchWithToken<JoinRoomResponse>(
     `/api/rooms/${encodeURIComponent(roomId)}/join`,
@@ -146,15 +156,34 @@ export async function joinRoomApi(
       body: JSON.stringify({
         inviteToken: inviteToken ?? null,
         ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+        ...(profile?.avatar ? { avatar: profile.avatar } : {}),
+        ...(profile?.color ? { color: profile.color } : {}),
       }),
     },
     displayName,
     roomId,
+    profile,
   );
   if (token.startsWith('gt.')) {
     rememberRoomToken(data.room.roomId, token);
   }
   return data;
+}
+
+export async function updateRoomProfileApi(
+  roomId: string,
+  payload: UpdateProfileRequest,
+): Promise<UpdateProfileResponse> {
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/profile`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    payload.displayName,
+    roomId,
+    { avatar: payload.avatar, color: payload.color },
+  );
 }
 
 export async function getRoomSnapshotApi(
