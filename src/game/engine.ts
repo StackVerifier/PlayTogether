@@ -228,7 +228,7 @@ export function createGame(options: CreateGameOptions): GameState {
     status: 'playing',
     winnerIds: [],
     history: [],
-    startingDraw,
+    ...(startingDraw ? { startingDraw } : {}),
   };
 }
 
@@ -328,7 +328,7 @@ export function playMove(
       isFirstMove: false,
       status: emptiedRack ? 'finished' : 'playing',
       winnerIds: nextWinnerIds,
-      endAdjustments,
+      ...(endAdjustments ? { endAdjustments } : {}),
       history: [record, ...state.history],
     },
   };
@@ -405,7 +405,7 @@ export function passTurn(
       consecutivePasses: nextConsecutive,
       status: shouldEnd ? 'finished' : 'playing',
       winnerIds: nextWinnerIds,
-      endAdjustments,
+      ...(endAdjustments ? { endAdjustments } : {}),
       history: [record, ...state.history],
     },
   };

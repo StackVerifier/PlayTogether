@@ -1364,6 +1364,13 @@
     text-overflow: ellipsis;
   }
 
+  .zoom-controls-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
   .zoom-toggle-btn {
     display: inline-flex;
     flex-shrink: 0;
@@ -1374,6 +1381,15 @@
     border-radius: 14px;
   }
 
+  .board-scroll-container.is-comfort,
+  .board-scroll-container.is-large {
+    max-height: min(56vh, 430px);
+    overflow: auto;
+    touch-action: pan-x pan-y;
+    overscroll-behavior: contain;
+    border-radius: 10px;
+  }
+
   .board-with-coords {
     grid-template-columns: 14px repeat(15, minmax(0, 1fr));
     grid-template-rows: 14px repeat(15, minmax(0, 1fr));
@@ -1381,13 +1397,41 @@
     padding: 2px;
   }
 
+  .board-scroll-container.is-comfort .board-with-coords {
+    min-width: 640px;
+    grid-template-columns: 20px repeat(15, minmax(0, 1fr));
+    grid-template-rows: 20px repeat(15, minmax(0, 1fr));
+    gap: 2.5px;
+    padding: 4px;
+  }
+
+  .board-scroll-container.is-large .board-with-coords {
+    min-width: 760px;
+    grid-template-columns: 22px repeat(15, minmax(0, 1fr));
+    grid-template-rows: 22px repeat(15, minmax(0, 1fr));
+    gap: 3px;
+    padding: 5px;
+  }
+
   .coord-col,
   .coord-row {
     font-size: 0.5rem;
   }
 
+  .board-scroll-container.is-comfort .coord-col,
+  .board-scroll-container.is-comfort .coord-row,
+  .board-scroll-container.is-large .coord-col,
+  .board-scroll-container.is-large .coord-row {
+    font-size: 0.66rem;
+  }
+
   .board-cell {
     border-radius: 3px;
+  }
+
+  .board-scroll-container.is-comfort .board-cell,
+  .board-scroll-container.is-large .board-cell {
+    border-radius: 5px;
   }
 
   /* Hide word subtext inside 3K/2K cells on fit-mobile so "3K" / "2K" stay razor sharp */
@@ -1409,6 +1453,49 @@
 
   .board-scroll-container.is-fit .tile-points {
     display: none;
+  }
+
+  .board-scroll-container.is-comfort .mult-top {
+    font-size: 0.68rem;
+  }
+
+  .board-scroll-container.is-large .mult-top {
+    font-size: 0.78rem;
+  }
+
+  .board-scroll-container.is-comfort .mult-bottom,
+  .board-scroll-container.is-large .mult-bottom {
+    display: none;
+  }
+
+  .board-scroll-container.is-comfort .mult-star {
+    font-size: 1.05rem;
+  }
+
+  .board-scroll-container.is-large .mult-star {
+    font-size: 1.22rem;
+  }
+
+  .board-scroll-container.is-comfort .tile-letter {
+    font-size: 1.02rem;
+  }
+
+  .board-scroll-container.is-large .tile-letter {
+    font-size: 1.18rem;
+  }
+
+  .board-scroll-container.is-comfort .tile-points {
+    display: block;
+    font-size: 0.54rem;
+    bottom: 2px;
+    right: 3px;
+  }
+
+  .board-scroll-container.is-large .tile-points {
+    display: block;
+    font-size: 0.62rem;
+    bottom: 2px;
+    right: 3px;
   }
 
   .board-legend {

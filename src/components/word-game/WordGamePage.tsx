@@ -34,11 +34,13 @@ import type { PlacedTile, Tile } from '../../game/types';
 import { validateMove } from '../../game/validation';
 import { useAuth } from '../../lib/authContext';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { forgetRoomToken } from '../../lib/guestSession';
 import {
   closeRoomApi,
   getAuthBearerToken,
   getInviteApi,
   getRoomSnapshotApi,
+  joinRoomApi,
   leaveRoomApi,
   roomActionApi,
   type ApiError,
@@ -100,10 +102,12 @@ export function WordGamePage({
   const [myRack, setMyRack] = useState<Tile[]>([]);
   const [streamMessages, setStreamMessages] = useState<ChatMessageDoc[]>([]);
   const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
-  const [roomDeleted, setRoomDeleted] = useState(false);
+  const [closedReason, setClosedReason] = useState<'deleted' | 'access-lost' | null>(null);
+  const roomDeleted = closedReason !== null;
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [rejoining, setRejoining] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
 
@@ -123,16 +127,25 @@ export function WordGamePage({
     initialRoom.turnDurationSec > 0 ? initialRoom.turnDurationSec : null,
   );
   const timeoutSentKeyRef = useRef<string | null>(null);
+  const timeoutRetryTimerRef = useRef<number | null>(null);
   const streamOpenRef = useRef(false);
+  const attemptedRecoveryRef = useRef(false);
 
-  const markRoomClosed = useCallback(() => {
-    clearStoredActiveRoom();
-    setRoomDeleted(true);
-  }, []);
+  const markRoomClosed = useCallback(
+    (reason: 'deleted' | 'access-lost' = 'deleted') => {
+      if (reason === 'deleted') {
+        clearStoredActiveRoom();
+        forgetRoomToken(room.roomId);
+      }
+      setClosedReason(reason);
+    },
+    [room.roomId],
+  );
 
   const probeRoom = useCallback(async (): Promise<'ok' | 'room-closed'> => {
     try {
       const snap = await getRoomSnapshotApi(room.roomId, { includeMessages: !firebaseUser });
+      attemptedRecoveryRef.current = false;
       setRoom(snap.room);
       if (snap.room.status !== 'waiting') {
         setMyRack(snap.rack);
@@ -147,13 +160,37 @@ export function WordGamePage({
       return 'ok';
     } catch (err) {
       const apiErr = err as Partial<ApiError>;
-      if (apiErr.status === 404 || apiErr.code === 'ROOM_NOT_FOUND' || apiErr.code === 'NOT_A_MEMBER') {
-        markRoomClosed();
+      if (apiErr.status === 404 || apiErr.code === 'ROOM_NOT_FOUND') {
+        markRoomClosed('deleted');
+        return 'room-closed';
+      }
+      if (apiErr.status === 403 || apiErr.code === 'NOT_A_MEMBER') {
+        if (!attemptedRecoveryRef.current) {
+          attemptedRecoveryRef.current = true;
+          try {
+            const rejoined = await joinRoomApi(room.roomId, inviteToken);
+            setRoom(rejoined.room);
+            if (rejoined.inviteToken) {
+              setInviteToken(rejoined.inviteToken);
+            }
+            const retrySnap = await getRoomSnapshotApi(room.roomId, {
+              includeMessages: !firebaseUser,
+            });
+            setRoom(retrySnap.room);
+            if (retrySnap.room.status !== 'waiting') setMyRack(retrySnap.rack);
+            if (retrySnap.messages) setStreamMessages(retrySnap.messages);
+            setServerOffsetMs(retrySnap.serverNow - Date.now());
+            return 'ok';
+          } catch {
+            // Fall through to access-lost state instead of falsely saying room was deleted
+          }
+        }
+        markRoomClosed('access-lost');
         return 'room-closed';
       }
       throw err;
     }
-  }, [room.roomId, firebaseUser, markRoomClosed]);
+  }, [room.roomId, firebaseUser, inviteToken, markRoomClosed]);
 
   const connection = useRoomConnection({
     enabled: Boolean(user && room.roomId && !roomDeleted),
@@ -238,7 +275,7 @@ export function WordGamePage({
     }
 
     const unsubscribe = subscribeRoomStream(room.roomId, {
-      getToken: () => getAuthBearerToken(),
+      getToken: () => getAuthBearerToken(undefined, room.roomId),
       onOpen: () => {
         streamOpenRef.current = true;
       },
@@ -353,17 +390,28 @@ export function WordGamePage({
           commandId: makeCommandId(),
           expectedVersion: room.version,
         }).catch(() => {
-          // Allow retry if server rejected transiently (e.g. slight clock skew)
-          if (timeoutSentKeyRef.current === turnKey) {
-            timeoutSentKeyRef.current = null;
+          // Wait 5s before retrying so transient errors never spam /action every second
+          if (timeoutRetryTimerRef.current !== null) {
+            window.clearTimeout(timeoutRetryTimerRef.current);
           }
+          timeoutRetryTimerRef.current = window.setTimeout(() => {
+            if (timeoutSentKeyRef.current === turnKey) {
+              timeoutSentKeyRef.current = null;
+            }
+          }, 5_000);
         });
       }
     };
 
     tick();
     const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (timeoutRetryTimerRef.current !== null) {
+        window.clearTimeout(timeoutRetryTimerRef.current);
+        timeoutRetryTimerRef.current = null;
+      }
+    };
   }, [
     gameState?.status,
     gameState?.turnNumber,
@@ -485,8 +533,12 @@ export function WordGamePage({
       setFeedback(null);
       return;
     }
-    if (apiErr.code === 'ROOM_NOT_FOUND' || apiErr.code === 'NOT_A_MEMBER') {
-      markRoomClosed();
+    if (apiErr.code === 'ROOM_NOT_FOUND') {
+      markRoomClosed('deleted');
+      return;
+    }
+    if (apiErr.code === 'NOT_A_MEMBER') {
+      markRoomClosed('access-lost');
       return;
     }
     setFeedback({ type: 'error', text: apiErr.message || fallbackMessage });
@@ -519,6 +571,7 @@ export function WordGamePage({
     } catch {
       // still exit cleanly
     } finally {
+      forgetRoomToken(room.roomId);
       setBusy(false);
       onExitToLobby();
     }
@@ -544,6 +597,7 @@ export function WordGamePage({
       setBusy(false);
       return;
     }
+    forgetRoomToken(room.roomId);
     setBusy(false);
     onExitToLobby();
   };
@@ -691,7 +745,33 @@ export function WordGamePage({
     }
   };
 
-  if (roomDeleted) {
+  const handleRetryRejoin = async () => {
+    setRejoining(true);
+    try {
+      const rejoined = await joinRoomApi(room.roomId, inviteToken);
+      setRoom(rejoined.room);
+      if (rejoined.inviteToken) {
+        setInviteToken(rejoined.inviteToken);
+      }
+      attemptedRecoveryRef.current = false;
+      setClosedReason(null);
+      setFeedback({ type: 'success', text: 'Odaya yeniden bağlandın.' });
+    } catch (err) {
+      const apiErr = err as Partial<ApiError>;
+      if (apiErr.status === 404 || apiErr.code === 'ROOM_NOT_FOUND') {
+        markRoomClosed('deleted');
+      } else {
+        setFeedback({
+          type: 'error',
+          text: apiErr.message || 'Odaya yeniden katılınamadı.',
+        });
+      }
+    } finally {
+      setRejoining(false);
+    }
+  };
+
+  if (closedReason === 'deleted') {
     return (
       <main className="main-content rooms-page">
         <div className="container" style={{ maxWidth: 520 }}>
@@ -704,6 +784,36 @@ export function WordGamePage({
             <button type="button" className="btn btn-primary" onClick={onExitToLobby}>
               Odalara Dön
             </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (closedReason === 'access-lost') {
+    return (
+      <main className="main-content rooms-page">
+        <div className="container" style={{ maxWidth: 520 }}>
+          <div className="rooms-card" style={{ textAlign: 'center', padding: 32 }}>
+            <h1 style={{ fontSize: '1.5rem', marginBottom: 10 }}>Odaya Bağlantı Kesildi</h1>
+            <p style={{ color: 'var(--ink-500)', marginBottom: 20 }}>
+              Tarayıcı oturumu değiştiği veya bağlantı koptuğu için oda erişimi yenilenemedi. Oyun
+              hâlâ devam ediyor olabilir; tekrar katılmayı deneyebilirsin.
+            </p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={rejoining}
+                onClick={handleRetryRejoin}
+              >
+                <RefreshCw size={16} />
+                {rejoining ? 'Bağlanıyor...' : 'Tekrar Katıl'}
+              </button>
+              <button type="button" className="btn btn-soft" onClick={onExitToLobby}>
+                Odalara Dön
+              </button>
+            </div>
           </div>
         </div>
       </main>
@@ -1077,6 +1187,7 @@ export function WordGamePage({
                   <GameBoard
                     board={gameState.board}
                     activePlayer={myPlayer}
+                    turnPlayer={activePlayer ?? myPlayer}
                     draftPlacements={draftPlacements}
                     selectedTileId={selectedTileId}
                     swapMode={swapMode}

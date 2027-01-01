@@ -494,4 +494,63 @@ describe('roomService (Phase 0: contracts, invite security, public lobby, lifecy
       svc.performAction(host, room.roomId, { type: 'play', placements: [] }),
     ).rejects.toMatchObject({ status: 400, code: 'NO_TILES_PLACED' });
   });
+
+  it('never writes explicit undefined properties into Firestore-bound room, engine, or rack docs', async () => {
+    function assertNoUndefined(value: unknown, path = 'root'): void {
+      if (value === undefined) {
+        throw new Error(`Found forbidden undefined value at ${path}`);
+      }
+      if (Array.isArray(value)) {
+        value.forEach((item, idx) => assertNoUndefined(item, `${path}[${idx}]`));
+        return;
+      }
+      if (value && typeof value === 'object') {
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+          if (v === undefined) {
+            throw new Error(`Found forbidden undefined value at ${path}.${k}`);
+          }
+          assertNoUndefined(v, `${path}.${k}`);
+        }
+      }
+    }
+
+    let now = 9_000_000;
+    const { repo, rooms, engineStates, racks } = createMemoryRepo();
+    const svc = createRoomService(repo, () => now);
+
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 2,
+      language: 'tr',
+      turnDurationSec: 60,
+    });
+    assertNoUndefined(rooms.get(room.roomId), 'room.create');
+
+    await svc.joinRoom(guest, room.roomId);
+    await svc.performAction(host, room.roomId, { type: 'start' });
+    assertNoUndefined(rooms.get(room.roomId), 'room.start');
+    assertNoUndefined(engineStates.get(room.roomId), 'engine.start');
+    for (const [k, r] of racks.entries()) assertNoUndefined(r, `rack.start.${k}`);
+
+    const gs1 = rooms.get(room.roomId)!.gameState!;
+    const active1 = gs1.players[gs1.currentPlayerIndex].id === host.uid ? host : guest;
+    await svc.performAction(active1, room.roomId, { type: 'shuffle' });
+    assertNoUndefined(rooms.get(room.roomId), 'room.shuffle');
+
+    await svc.performAction(active1, room.roomId, { type: 'pass' });
+    assertNoUndefined(rooms.get(room.roomId), 'room.pass');
+
+    const gs2 = rooms.get(room.roomId)!.gameState!;
+    const active2 = gs2.players[gs2.currentPlayerIndex].id === host.uid ? host : guest;
+    const active2Rack = racks.get(`${room.roomId}::${active2.uid}`)!.rack;
+    await svc.performAction(active2, room.roomId, { type: 'swap', tileIds: [active2Rack[0].id] });
+    assertNoUndefined(rooms.get(room.roomId), 'room.swap');
+
+    now += 61_000;
+    await svc.performAction(active1, room.roomId, { type: 'timeout' });
+    assertNoUndefined(rooms.get(room.roomId), 'room.timeout');
+    assertNoUndefined(engineStates.get(room.roomId), 'engine.timeout');
+    for (const [k, r] of racks.entries()) assertNoUndefined(r, `rack.timeout.${k}`);
+  });
 });

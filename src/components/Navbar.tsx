@@ -97,15 +97,17 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
                   <small style={{ marginLeft: 5, opacity: 0.7, fontWeight: 600 }}>(Misafir)</small>
                 )}
               </span>
-              <button
-                id="nav-logout-btn"
-                type="button"
-                aria-label={user.isGuest ? 'Misafir oturumunu sıfırla' : 'Çıkış yap'}
-                onClick={logout}
-                style={{ display: 'grid', placeItems: 'center', padding: 4, color: 'var(--ink-500)' }}
-              >
-                <LogOut size={16} />
-              </button>
+              {!(user.isGuest && route === 'word-game') && (
+                <button
+                  id="nav-logout-btn"
+                  type="button"
+                  aria-label={user.isGuest ? 'Misafir oturumunu sıfırla' : 'Çıkış yap'}
+                  onClick={logout}
+                  style={{ display: 'grid', placeItems: 'center', padding: 4, color: 'var(--ink-500)' }}
+                >
+                  <LogOut size={16} />
+                </button>
+              )}
             </div>
           ) : (
             <button

@@ -50,6 +50,7 @@ const adminApp =
 
 const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+adminDb.settings({ ignoreUndefinedProperties: true });
 
 let cachedGuestSecret: string | null = null;
 let guestSecretPromise: Promise<string> | null = null;

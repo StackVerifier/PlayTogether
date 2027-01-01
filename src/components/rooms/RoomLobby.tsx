@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { GAME_CATALOG } from '../../data/games';
 import type { Language } from '../../game/types';
 import { useAuth } from '../../lib/authContext';
@@ -75,6 +75,8 @@ export function RoomLobby({
   const [visibility, setVisibility] = useState<RoomVisibility>('private');
   const [title, setTitle] = useState('');
   const [nickname, setNickname] = useState(loadSavedNickname);
+  const nicknameRef = useRef(nickname);
+  const handledInviteKeyRef = useRef<string | null>(null);
   const [maxPlayers, setMaxPlayers] = useState(2);
   const [language, setLanguage] = useState<Language>('tr');
   const [turnDurationSec, setTurnDurationSec] = useState(105);
@@ -88,6 +90,10 @@ export function RoomLobby({
   const [submitting, setSubmitting] = useState(false);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    nicknameRef.current = nickname;
+  }, [nickname]);
 
   // Prefill nickname from active identity once if user hasn't picked one yet
   useEffect(() => {
@@ -165,21 +171,26 @@ export function RoomLobby({
     return () => unsub();
   }, [firebaseUser, loading, gameMeta.id, fetchGuestPublicRooms]);
 
-  // Handle invite deep-link (?room=...&invite=...) or sessionStorage reconnect seamlessly without login popup
+  // Handle invite deep-link (?room=...&invite=...) or sessionStorage reconnect once per invite key (no double join race)
   useEffect(() => {
     if (!initialInvite || loading) return;
+
+    const inviteKey = `${initialInvite.roomId}:${initialInvite.inviteToken ?? ''}`;
+    if (handledInviteKeyRef.current === inviteKey) return;
+    handledInviteKeyRef.current = inviteKey;
 
     let cancelled = false;
     (async () => {
       setJoiningId(initialInvite.roomId);
       setError(null);
       try {
-        const identity = await ensureSignedIn(nickname.trim() || undefined);
+        const desiredName = nicknameRef.current.trim() || undefined;
+        const identity = await ensureSignedIn(desiredName);
         if (!identity || cancelled) return;
         const res = await joinRoomApi(
           initialInvite.roomId,
           initialInvite.inviteToken,
-          nickname.trim() || identity.displayName,
+          desiredName || identity.displayName,
         );
         if (!cancelled) {
           onClearInitialInvite();
@@ -202,7 +213,7 @@ export function RoomLobby({
     return () => {
       cancelled = true;
     };
-  }, [initialInvite, loading, nickname, ensureSignedIn, onClearInitialInvite, onEnterRoom]);
+  }, [initialInvite, loading, ensureSignedIn, onClearInitialInvite, onEnterRoom]);
 
   const handleCreateRoom = async (e: FormEvent) => {
     e.preventDefault();

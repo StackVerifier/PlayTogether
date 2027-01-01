@@ -17,7 +17,7 @@ import {
   type RoomVisibility,
 } from '../shared/roomContracts';
 import { auth } from './firebase';
-import { ensureGuestSession } from './guestSession';
+import { getGuestTokenForRoom, rememberRoomToken } from './guestSession';
 
 export { CONTRACT_VERSION };
 export type {
@@ -61,21 +61,24 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   return err;
 }
 
-export async function getAuthBearerToken(preferredDisplayName?: string): Promise<string> {
+export async function getAuthBearerToken(
+  preferredDisplayName?: string,
+  roomId?: string,
+): Promise<string> {
   const firebaseUser = auth.currentUser;
   if (firebaseUser) {
     return firebaseUser.getIdToken();
   }
-  const guest = await ensureGuestSession(preferredDisplayName);
-  return guest.token;
+  return getGuestTokenForRoom(preferredDisplayName, roomId);
 }
 
-async function authFetch<T>(
+async function authFetchWithToken<T>(
   url: string,
   init: RequestInit = {},
   preferredDisplayName?: string,
-): Promise<T> {
-  const token = await getAuthBearerToken(preferredDisplayName);
+  roomId?: string,
+): Promise<{ data: T; token: string }> {
+  const token = await getAuthBearerToken(preferredDisplayName, roomId);
   const res = await fetch(url, {
     ...init,
     headers: {
@@ -89,7 +92,17 @@ async function authFetch<T>(
     throw await parseErrorResponse(res);
   }
 
-  return (await res.json()) as T;
+  return { data: (await res.json()) as T, token };
+}
+
+async function authFetch<T>(
+  url: string,
+  init: RequestInit = {},
+  preferredDisplayName?: string,
+  roomId?: string,
+): Promise<T> {
+  const { data } = await authFetchWithToken<T>(url, init, preferredDisplayName, roomId);
+  return data;
 }
 
 export async function getHealthApi(): Promise<HealthResponse> {
@@ -107,7 +120,7 @@ export async function getPublicRoomsApi(gameId?: string): Promise<PublicRoomSumm
 }
 
 export async function createRoomApi(input: CreateRoomRequest): Promise<CreateRoomResponse> {
-  return authFetch(
+  const { data, token } = await authFetchWithToken<CreateRoomResponse>(
     '/api/rooms',
     {
       method: 'POST',
@@ -115,6 +128,10 @@ export async function createRoomApi(input: CreateRoomRequest): Promise<CreateRoo
     },
     input.displayName,
   );
+  if (token.startsWith('gt.')) {
+    rememberRoomToken(data.room.roomId, token);
+  }
+  return data;
 }
 
 export async function joinRoomApi(
@@ -122,7 +139,7 @@ export async function joinRoomApi(
   inviteToken?: string | null,
   displayName?: string,
 ): Promise<JoinRoomResponse> {
-  return authFetch(
+  const { data, token } = await authFetchWithToken<JoinRoomResponse>(
     `/api/rooms/${encodeURIComponent(roomId)}/join`,
     {
       method: 'POST',
@@ -132,7 +149,12 @@ export async function joinRoomApi(
       }),
     },
     displayName,
+    roomId,
   );
+  if (token.startsWith('gt.')) {
+    rememberRoomToken(data.room.roomId, token);
+  }
+  return data;
 }
 
 export async function getRoomSnapshotApi(
@@ -140,49 +162,79 @@ export async function getRoomSnapshotApi(
   options?: { includeMessages?: boolean },
 ): Promise<RoomSnapshotResponse> {
   const qs = options?.includeMessages ? '?includeMessages=1' : '';
-  return authFetch(`/api/rooms/${encodeURIComponent(roomId)}/snapshot${qs}`, {
-    method: 'GET',
-    cache: 'no-store',
-  });
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/snapshot${qs}`,
+    {
+      method: 'GET',
+      cache: 'no-store',
+    },
+    undefined,
+    roomId,
+  );
 }
 
 export async function getInviteApi(roomId: string): Promise<{ inviteToken: string | null }> {
-  return authFetch(`/api/rooms/${encodeURIComponent(roomId)}/invite`, {
-    method: 'GET',
-  });
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/invite`,
+    {
+      method: 'GET',
+    },
+    undefined,
+    roomId,
+  );
 }
 
 export async function leaveRoomApi(
   roomId: string,
 ): Promise<{ deleted: boolean; room: RoomDoc | null }> {
-  return authFetch(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
-    method: 'POST',
-    keepalive: true,
-  });
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/leave`,
+    {
+      method: 'POST',
+      keepalive: true,
+    },
+    undefined,
+    roomId,
+  );
 }
 
 export async function closeRoomApi(roomId: string): Promise<{ deleted: true }> {
-  return authFetch(`/api/rooms/${encodeURIComponent(roomId)}/close`, {
-    method: 'POST',
-  });
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/close`,
+    {
+      method: 'POST',
+    },
+    undefined,
+    roomId,
+  );
 }
 
 export async function roomActionApi(
   roomId: string,
   payload: RoomCommand,
 ): Promise<RoomActionResponse> {
-  return authFetch(`/api/rooms/${encodeURIComponent(roomId)}/action`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/action`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    undefined,
+    roomId,
+  );
 }
 
 export async function sendChatMessageApi(
   roomId: string,
   text: string,
 ): Promise<{ message: ChatMessageDoc }> {
-  return authFetch(`/api/rooms/${encodeURIComponent(roomId)}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({ text }),
-  });
+  return authFetch(
+    `/api/rooms/${encodeURIComponent(roomId)}/messages`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    },
+    undefined,
+    roomId,
+  );
 }

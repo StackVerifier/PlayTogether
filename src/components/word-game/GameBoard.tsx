@@ -1,6 +1,7 @@
 import {
   Check,
   Clock,
+  Crosshair,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -9,9 +10,11 @@ import {
   SkipForward,
   Sparkles,
 } from 'lucide-react';
-import { Fragment, useState, type DragEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { COL_LABELS, MULTIPLIER_LABELS, RACK_SIZE, ROW_LABELS } from '../../game/config';
 import type { BoardCell, PlacedTile, Player, Tile } from '../../game/types';
+
+type BoardZoomMode = 'fit' | 'comfort' | 'large';
 
 interface LivePreview {
   status: 'empty' | 'valid' | 'invalid';
@@ -21,6 +24,7 @@ interface LivePreview {
 interface GameBoardProps {
   board: BoardCell[][];
   activePlayer: Player;
+  turnPlayer?: Player;
   draftPlacements: PlacedTile[];
   selectedTileId: string | null;
   swapMode: boolean;
@@ -47,9 +51,17 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function getInitialZoomMode(): BoardZoomMode {
+  if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+    return 'comfort';
+  }
+  return 'fit';
+}
+
 export function GameBoard({
   board,
   activePlayer,
+  turnPlayer,
   draftPlacements,
   selectedTileId,
   swapMode,
@@ -69,7 +81,33 @@ export function GameBoard({
   onConfirmSwap,
 }: GameBoardProps) {
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
-  const [boardZoomed, setBoardZoomed] = useState(false);
+  const [zoomMode, setZoomMode] = useState<BoardZoomMode>(getInitialZoomMode);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const centerBoard = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const left = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+    const top = Math.max(0, (el.scrollHeight - el.clientHeight) / 2);
+    el.scrollTo({ left, top, behavior });
+  }, []);
+
+  // Center on H8 (★) when opening in zoomed mode on mobile
+  useEffect(() => {
+    if (zoomMode === 'fit') return;
+    const id = window.requestAnimationFrame(() => centerBoard('auto'));
+    return () => window.cancelAnimationFrame(id);
+  }, [zoomMode, centerBoard]);
+
+  const cycleZoomMode = () => {
+    setZoomMode((prev) => {
+      if (prev === 'comfort') return 'large';
+      if (prev === 'large') return 'fit';
+      return 'comfort';
+    });
+  };
+
+  const displayTurnPlayer = turnPlayer ?? activePlayer;
 
   const draftMap = new Map<string, PlacedTile>();
   const draftTileIds = new Set<string>();
@@ -116,13 +154,16 @@ export function GameBoard({
     }
   };
 
+  const zoomLabel =
+    zoomMode === 'comfort' ? 'Büyük' : zoomMode === 'large' ? 'Sığdır' : 'Yakınlaştır';
+
   return (
     <section className="board-column" aria-label="Oyun tahtası ve harf karoları">
-      {/* Turn Indicator, Live Word Preview & Mobile Board Zoom Toggle */}
+      {/* Turn Indicator, Live Word Preview & Mobile Board Zoom Controls */}
       <div className="turn-status-strip">
         <span className="turn-who">
-          <span className="turn-dot" style={{ background: activePlayer.color }} />
-          Sıra: <strong>{activePlayer.name}</strong>
+          <span className="turn-dot" style={{ background: displayTurnPlayer.color }} />
+          Sıra: <strong>{displayTurnPlayer.name}</strong>
         </span>
 
         {livePreview.status === 'valid' && (
@@ -142,22 +183,40 @@ export function GameBoard({
           </span>
         )}
 
-        <button
-          id="board-zoom-toggle"
-          type="button"
-          className="zoom-toggle-btn"
-          aria-pressed={boardZoomed}
-          onClick={() => setBoardZoomed((prev) => !prev)}
-          title={boardZoomed ? 'Tahtayı ekrana sığdır' : 'Tahtayı yakınlaştır'}
-        >
-          {boardZoomed ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          <span>{boardZoomed ? 'Sığdır' : 'Yakınlaştır'}</span>
-        </button>
+        <div className="zoom-controls-group">
+          {zoomMode !== 'fit' && (
+            <button
+              id="board-center-btn"
+              type="button"
+              className="zoom-toggle-btn"
+              onClick={() => centerBoard('smooth')}
+              title="Merkeze (H8) dön"
+              aria-label="Merkeze dön"
+            >
+              <Crosshair size={14} />
+              <span>★</span>
+            </button>
+          )}
+          <button
+            id="board-zoom-toggle"
+            type="button"
+            className="zoom-toggle-btn"
+            aria-pressed={zoomMode !== 'fit'}
+            onClick={cycleZoomMode}
+            title="Tahta boyutunu değiştir"
+          >
+            {zoomMode === 'large' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            <span>{zoomLabel}</span>
+          </button>
+        </div>
       </div>
 
       {/* 15x15 Board with A-O x 1-15 Coordinates */}
       <div className="board-wrapper">
-        <div className={`board-scroll-container ${boardZoomed ? 'is-zoomed' : 'is-fit'}`}>
+        <div
+          ref={scrollContainerRef}
+          className={`board-scroll-container is-${zoomMode}`}
+        >
           <div className="board-with-coords" role="grid" aria-label="15'e 15 standart kelime tahtası">
             <span className="coord-corner" aria-hidden="true" />
             {COL_LABELS.map((label) => (
