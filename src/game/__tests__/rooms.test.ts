@@ -54,6 +54,10 @@ function createMemoryRepo() {
     async deletePlayerRack(roomId, uid) {
       racks.delete(rackKey(roomId, uid));
     },
+    async getMessage(roomId, messageId) {
+      const list = messages.get(roomId) ?? [];
+      return list.find((m) => m.id === messageId) ?? null;
+    },
     async addMessage(msg) {
       const list = messages.get(msg.roomId) ?? [];
       list.push(msg);
@@ -667,5 +671,35 @@ describe('roomService (Phase 0: contracts, invite security, public lobby, lifecy
         avatar: 'not-an-avatar',
       }),
     ).rejects.toMatchObject({ status: 400, code: 'INVALID_AVATAR' });
+  });
+
+  it('deduplicates repeated sendChatMessage requests with the same clientMessageId', async () => {
+    const { repo, rooms, messages } = createMemoryRepo();
+    const svc = createRoomService(repo);
+
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 2,
+    });
+    await svc.joinRoom(guest, room.roomId);
+
+    const first = await svc.sendChatMessage(host, room.roomId, 'Selam!', 'cmsg_unique_0001');
+    const duplicate = await svc.sendChatMessage(host, room.roomId, 'Selam!', 'cmsg_unique_0001');
+
+    expect(duplicate.id).toBe(first.id);
+    expect(messages.get(room.roomId)).toHaveLength(1);
+    expect(rooms.get(room.roomId)?.messageCount).toBe(1);
+
+    // Different caller using same clientMessageId produces a separate deterministic message ID
+    const fromGuest = await svc.sendChatMessage(guest, room.roomId, 'Selam!', 'cmsg_unique_0001');
+    expect(fromGuest.id).not.toBe(first.id);
+    expect(messages.get(room.roomId)).toHaveLength(2);
+    expect(rooms.get(room.roomId)?.messageCount).toBe(2);
+
+    // Rejects invalid clientMessageId
+    await expect(
+      svc.sendChatMessage(host, room.roomId, 'Test', 'bad'),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_COMMAND_ID' });
   });
 });

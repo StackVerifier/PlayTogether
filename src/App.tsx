@@ -5,6 +5,7 @@ import { HomePage } from './components/HomePage';
 import { LibraryPage } from './components/LibraryPage';
 import { Navbar, type AppRoute } from './components/Navbar';
 import { RoomLobby } from './components/rooms/RoomLobby';
+import { SudokuPage } from './components/sudoku/SudokuPage';
 import { WordGamePage } from './components/word-game/WordGamePage';
 import { AuthProvider } from './lib/authContext';
 import type { RoomDoc } from './lib/roomApi';
@@ -128,6 +129,9 @@ export function App() {
               initialInviteToken={activeInviteToken}
               onExitToLobby={handleExitRoom}
             />
+          )}
+          {route === 'sudoku' && (
+            <SudokuPage onExitToLibrary={() => handleNavigate('library')} />
           )}
 
           <Footer onNavigate={handleNavigate} />

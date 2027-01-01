@@ -134,6 +134,7 @@ export function WordGamePage({
   const timeoutSentKeyRef = useRef<string | null>(null);
   const timeoutRetryTimerRef = useRef<number | null>(null);
   const streamOpenRef = useRef(false);
+  const lastStreamActivityRef = useRef(0);
   const attemptedRecoveryRef = useRef(false);
 
   const markRoomClosed = useCallback(
@@ -272,26 +273,42 @@ export function WordGamePage({
     return () => unsub();
   }, [firebaseUser, isMember, room.roomId, room.status, roomDeleted]);
 
-  // Authenticated SSE real-time stream (+ 3s fallback polling if stream disconnects) for cached guest users
+  const handleLocalMessageSent = useCallback((msg: ChatMessageDoc) => {
+    setStreamMessages((prev) =>
+      prev.some((m) => m.id === msg.id)
+        ? prev
+        : [...prev, msg].sort((a, b) => a.createdAt - b.createdAt),
+    );
+  }, []);
+
+  // Authenticated SSE real-time stream (+ 3s fallback polling if stream disconnects or stalls) for cached guest users
   useEffect(() => {
     if (!user || firebaseUser || !room.roomId || roomDeleted) {
       streamOpenRef.current = false;
       return;
     }
 
+    lastStreamActivityRef.current = Date.now();
     const unsubscribe = subscribeRoomStream(room.roomId, {
       getToken: () => getAuthBearerToken(undefined, room.roomId),
       onOpen: () => {
         streamOpenRef.current = true;
+        lastStreamActivityRef.current = Date.now();
+      },
+      onActivity: () => {
+        lastStreamActivityRef.current = Date.now();
       },
       onRoom: (nextRoom, serverNow) => {
+        lastStreamActivityRef.current = Date.now();
         setRoom(nextRoom);
         setServerOffsetMs(serverNow - Date.now());
       },
       onRack: (nextRack) => {
+        lastStreamActivityRef.current = Date.now();
         setMyRack(nextRack);
       },
       onMessages: (nextMessages) => {
+        lastStreamActivityRef.current = Date.now();
         setStreamMessages(nextMessages);
       },
       onRoomDeleted: () => {
@@ -304,7 +321,8 @@ export function WordGamePage({
     });
 
     const fallbackPollId = window.setInterval(() => {
-      if (streamOpenRef.current || document.visibilityState !== 'visible') return;
+      const stalled = Date.now() - lastStreamActivityRef.current > 18_000;
+      if ((streamOpenRef.current && !stalled) || document.visibilityState !== 'visible') return;
       void probeRoom().catch(() => {
         // retry on next tick
       });
@@ -1155,6 +1173,7 @@ export function WordGamePage({
   roomId={room.roomId}
   isMember={isMember}
   externalMessages={firebaseUser ? undefined : streamMessages}
+  onMessageSent={firebaseUser ? undefined : handleLocalMessageSent}
 />
             </div>
           ) : (
@@ -1303,6 +1322,7 @@ export function WordGamePage({
   roomId={room.roomId}
   isMember={isMember}
   externalMessages={firebaseUser ? undefined : streamMessages}
+  onMessageSent={firebaseUser ? undefined : handleLocalMessageSent}
 />
                   )}
                   {desktopSideTab === 'rules' && (
@@ -1358,6 +1378,7 @@ export function WordGamePage({
   roomId={room.roomId}
   isMember={isMember}
   externalMessages={firebaseUser ? undefined : streamMessages}
+  onMessageSent={firebaseUser ? undefined : handleLocalMessageSent}
 />}
             {mobileSheet === 'rules' && (
               <RulesAndScoresPanel activeLanguage={gameState.language} mode="rules" />

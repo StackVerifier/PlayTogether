@@ -7,6 +7,7 @@ import './styles/layout.css';
 import './styles/library.css';
 import './styles/word-game.css';
 import './styles/rooms.css';
+import './styles/sudoku.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,0 +1,593 @@
+/* Sudoku — Sakin Pastel & Mobil Öncelikli Bölüm Arayüzü */
+.sudoku-page {
+  padding-top: 16px;
+  padding-bottom: 36px;
+}
+
+.sudoku-shell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.sudoku-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.sudoku-topbar-left,
+.sudoku-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sudoku-level-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  color: var(--ink-900);
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.sudoku-level-trigger:hover {
+  border-color: var(--violet-500);
+}
+
+.sudoku-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sudoku-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-700);
+  font-variant-numeric: tabular-nums;
+}
+
+.sudoku-stat-pill.has-mistake {
+  background: #fdecec;
+  border-color: #f3c6c6;
+  color: #a63232;
+}
+
+.sudoku-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+  font-size: 0.82rem;
+  color: var(--ink-500);
+  font-variant-numeric: tabular-nums;
+}
+
+.sudoku-meta-item strong {
+  color: var(--ink-900);
+}
+
+.sudoku-hint-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: #fbf1dc;
+  border: 1px solid #ecd6a2;
+  color: #5c3d0c;
+  font-size: 0.86rem;
+  margin-bottom: 12px;
+}
+
+.sudoku-hint-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+}
+
+.sudoku-hint-close {
+  color: #8a5a12;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.sudoku-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) minmax(260px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.sudoku-board-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+.sudoku-grid {
+  display: grid;
+  grid-template-rows: repeat(9, 1fr);
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border: 2.5px solid #3c4252;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(45, 50, 70, 0.08);
+}
+
+.sudoku-row {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+}
+
+.sudoku-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 0.5px solid #d5dbe4;
+  background: #fdfcfa;
+  padding: 0;
+  color: #243044;
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.08s ease;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sudoku-cell.box-right {
+  border-right: 2px solid #3c4252;
+}
+
+.sudoku-cell.box-bottom {
+  border-bottom: 2px solid #3c4252;
+}
+
+.sudoku-cell.is-peer {
+  background: #f2f1fb;
+}
+
+.sudoku-cell.is-same {
+  background: #e1def8;
+}
+
+.sudoku-cell.is-selected {
+  background: #d2cbf4;
+  box-shadow: inset 0 0 0 2px var(--violet-500);
+}
+
+.sudoku-cell.is-hint {
+  background: #fbf1dc;
+  box-shadow: inset 0 0 0 2px #c4842c;
+}
+
+.sudoku-cell.is-conflict {
+  background: #fce8e8;
+  color: #b42318;
+}
+
+.sudoku-digit {
+  font-size: clamp(1.1rem, 4.4vw, 1.55rem);
+  line-height: 1;
+}
+
+.sudoku-cell.is-given .sudoku-digit {
+  font-weight: 800;
+  color: #1f2735;
+}
+
+.sudoku-cell.is-user .sudoku-digit {
+  font-weight: 600;
+  color: #3f3a94;
+}
+
+.sudoku-cell.is-conflict .sudoku-digit {
+  color: #b42318;
+}
+
+.sudoku-notes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  width: 100%;
+  height: 100%;
+  padding: 1px;
+}
+
+.sudoku-note-slot {
+  display: grid;
+  place-items: center;
+  font-size: clamp(0.48rem, 1.7vw, 0.66rem);
+  line-height: 1;
+  font-weight: 700;
+  color: #5b6475;
+}
+
+.sudoku-pause-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: rgba(246, 245, 252, 0.94);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--violet-700);
+  backdrop-filter: blur(4px);
+}
+
+.sudoku-controls-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sudoku-level-brief {
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  font-size: 0.86rem;
+}
+
+.sudoku-level-brief strong {
+  display: block;
+  color: var(--ink-900);
+  margin-bottom: 3px;
+}
+
+.sudoku-level-brief p {
+  color: var(--ink-500);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.sudoku-actions-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sudoku-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 54px;
+  padding: 6px 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  color: var(--ink-700);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.sudoku-action-btn.active {
+  background: var(--violet-100);
+  border-color: var(--violet-500);
+  color: var(--violet-700);
+}
+
+.sudoku-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sudoku-numpad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sudoku-num-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-subtle);
+  background: #fdfcfa;
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.08s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.sudoku-num-btn:hover:not(:disabled) {
+  border-color: var(--violet-500);
+  background: var(--violet-100);
+}
+
+.sudoku-num-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sudoku-num-btn.is-complete {
+  background: #e9f3ee;
+  border-color: #c3e0d3;
+  color: #2f6846;
+}
+
+.sudoku-num-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sudoku-num-digit {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.sudoku-num-left {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ink-500);
+}
+
+.sudoku-summary-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+  color: var(--ink-500);
+}
+
+.sudoku-summary-footer strong {
+  color: var(--ink-900);
+}
+
+.sudoku-modal-card {
+  max-width: 440px;
+  width: 100%;
+  padding: 22px;
+}
+
+.sudoku-rules-card {
+  max-width: 560px;
+  width: 100%;
+  padding: 22px;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.sudoku-win-badge {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #fbf1dc;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 10px;
+}
+
+.sudoku-stars-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.sudoku-win-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sudoku-win-stats > div {
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sudoku-win-stats small {
+  font-size: 0.72rem;
+  color: var(--ink-500);
+}
+
+.sudoku-win-stats strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.sudoku-next-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--violet-100);
+  color: var(--violet-700);
+  font-size: 0.85rem;
+}
+
+.sudoku-next-preview small {
+  opacity: 0.9;
+  font-size: 0.76rem;
+}
+
+.sudoku-level-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-top: 4px;
+}
+
+.sudoku-level-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  padding: 6px;
+}
+
+.sudoku-level-tile.active {
+  border-color: var(--violet-500);
+  background: var(--violet-100);
+}
+
+.sudoku-level-tile strong {
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+}
+
+.sudoku-level-tile small {
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.sudoku-tile-stars {
+  font-size: 0.68rem;
+  color: #b37b18;
+  line-height: 1;
+}
+
+.sudoku-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--ink-700);
+  margin-bottom: 14px;
+  line-height: 1.45;
+}
+
+.sudoku-rules-list p {
+  margin: 0;
+}
+
+.sudoku-tier-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sudoku-tier-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.sudoku-tier-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8rem;
+  color: var(--ink-700);
+}
+
+.sudoku-tier-row-meta small {
+  color: var(--ink-500);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+@media (max-width: 860px) {
+  .sudoku-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .sudoku-level-brief {
+    display: none;
+  }
+
+  .sudoku-numpad {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .sudoku-num-btn {
+    min-height: 50px;
+    padding: 4px 2px;
+  }
+
+  .sudoku-num-digit {
+    font-size: 1.15rem;
+  }
+
+  .sudoku-num-left {
+    font-size: 0.62rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .sudoku-shell {
+    padding: 12px 10px;
+  }
+
+  .sudoku-meta-tech {
+    display: none;
+  }
+
+  .sudoku-actions-row {
+    gap: 5px;
+  }
+
+  .sudoku-action-btn {
+    min-height: 48px;
+    font-size: 0.66rem;
+  }
+}

@@ -177,6 +177,12 @@ function createFirestoreRepo(tx?: Transaction): RoomRepository {
       }
     },
 
+    async getMessage(roomId: string, messageId: string): Promise<ChatMessageDoc | null> {
+      const ref = adminDb.collection('rooms').doc(roomId).collection('messages').doc(messageId);
+      const snap = tx ? await tx.get(ref) : await ref.get();
+      return snap.exists ? (snap.data() as ChatMessageDoc) : null;
+    },
+
     async addMessage(msg: ChatMessageDoc): Promise<void> {
       const ref = adminDb.collection('rooms').doc(msg.roomId).collection('messages').doc(msg.id);
       if (tx) {
@@ -481,6 +487,7 @@ app.get('/api/rooms/:roomId/stream', requireAuth, async (req: AuthedRequest, res
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
+    res.write(': connected\n\n');
 
     let closed = false;
     const unsubs: (() => void)[] = [];
@@ -567,7 +574,7 @@ app.get('/api/rooms/:roomId/stream', requireAuth, async (req: AuthedRequest, res
     pingTimer = setInterval(() => {
       if (closed || res.writableEnded) return;
       res.write(': ping\n\n');
-    }, 20_000);
+    }, 15_000);
   } catch (err) {
     if (!res.headersSent) {
       handleApiError(res, err);
@@ -629,7 +636,12 @@ app.post(
   async (req: AuthedRequest, res: Response) => {
     try {
       const roomId = requireValidRoomId(req.params.roomId);
-      const message = await roomService.sendChatMessage(req.caller!, roomId, req.body?.text ?? '');
+      const message = await roomService.sendChatMessage(
+        req.caller!,
+        roomId,
+        req.body?.text ?? '',
+        req.body?.clientMessageId,
+      );
       res.status(201).json({ message });
     } catch (err) {
       handleApiError(res, err);

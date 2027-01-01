@@ -68,12 +68,12 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     category: 'Bulmaca',
     tagline: 'Mantığını zorla!',
     description:
-      '9×9 ızgaradaki boş kareleri 1’den 9’a kadar rakamlarla satır, sütun ve blok tekrarı olmadan doldur.',
-    players: '1–4 Oyuncu',
+      'Bölüm geçtikçe zorluğu sürekli artan klasik 9×9 Sudoku. Tek çözümlü bulmacalar, notlar modu, mantık puanı ve açıklamalı ipuçları.',
+    players: 'Tek Oyunculu • Bölümlü',
     image: '/images/card_sudoku.jpg',
     icon: 'sudoku',
     iconBg: '#E4EEF6',
     iconColor: '#305D82',
-    playable: false,
+    playable: true,
   },
 ];

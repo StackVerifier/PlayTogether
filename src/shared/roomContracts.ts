@@ -147,6 +147,11 @@ export interface UpdateProfileResponse {
   room: RoomDoc;
 }
 
+export interface SendChatMessageRequest {
+  text: string;
+  clientMessageId?: string;
+}
+
 export interface RoomActionResponse {
   room: RoomDoc;
   totalScore?: number;

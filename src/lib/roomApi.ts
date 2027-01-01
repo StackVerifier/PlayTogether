@@ -256,12 +256,16 @@ export async function roomActionApi(
 export async function sendChatMessageApi(
   roomId: string,
   text: string,
+  clientMessageId?: string,
 ): Promise<{ message: ChatMessageDoc }> {
   return authFetch(
     `/api/rooms/${encodeURIComponent(roomId)}/messages`,
     {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        text,
+        ...(clientMessageId ? { clientMessageId } : {}),
+      }),
     },
     undefined,
     roomId,

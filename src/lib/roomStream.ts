@@ -4,6 +4,7 @@ import type { ChatMessageDoc, RoomDoc } from '../shared/roomContracts';
 export interface RoomStreamHandlers {
   getToken: () => Promise<string>;
   onOpen?: () => void;
+  onActivity?: () => void;
   onRoom: (room: RoomDoc, serverNow: number) => void;
   onRack: (rack: Tile[]) => void;
   onMessages: (messages: ChatMessageDoc[]) => void;
@@ -70,6 +71,7 @@ export function subscribeRoomStream(
       }
 
       handlers.onOpen?.();
+      handlers.onActivity?.();
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
@@ -78,6 +80,7 @@ export function subscribeRoomStream(
       while (!stopped) {
         const { value, done } = await reader.read();
         if (done) break;
+        handlers.onActivity?.();
         buffer += decoder.decode(value, { stream: true });
 
         let boundary = buffer.indexOf('\n\n');

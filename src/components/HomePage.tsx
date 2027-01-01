@@ -32,7 +32,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </h1>
               <p className="hero-subtitle">
                 Göz yormayan, sade ve erişilebilir oyun platformu. Türkçe &amp; İngilizce destekli
-                2–4 oyunculu Kelime Oyunu ile arkadaşlarınla hemen yarışmaya başla.
+                2–4 oyunculu Kelime Oyunu ve bölümü ilerledikçe zorlaşan Sudoku ile hemen oynamaya başla.
               </p>
 
               <div className="hero-cta-row">
@@ -90,7 +90,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                     aria-disabled={!game.playable}
                     className={`popular-item ${!game.playable ? 'is-disabled' : ''}`}
                     onClick={() => {
-                      if (game.playable) onNavigate('word-game');
+                      if (game.playable) onNavigate(game.id === 'sudoku' ? 'sudoku' : 'word-game');
                     }}
                   >
                     <GameIcon

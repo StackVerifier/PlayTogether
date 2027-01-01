@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '../lib/authContext';
 import { PlayerProfileModal } from './PlayerProfileModal';
 
-export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game';
+export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game' | 'sudoku';
 
 interface NavbarProps {
   route: AppRoute;
@@ -75,7 +75,7 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           <button
             id="nav-library-btn"
             type="button"
-            className={`nav-link ${route === 'library' ? 'active' : ''}`}
+            className={`nav-link ${route === 'library' || route === 'sudoku' ? 'active' : ''}`}
             onClick={() => handleLink('library')}
           >
             Oyun Kütüphanesi

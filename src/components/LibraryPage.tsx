@@ -129,7 +129,7 @@ export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps)
                       id={`play-btn-${game.id}`}
                       type="button"
                       className="btn btn-violet game-card-cta"
-                      onClick={() => onNavigate('word-game')}
+                      onClick={() => onNavigate(game.id === 'sudoku' ? 'sudoku' : 'word-game')}
                     >
                       Oyna
                       <ArrowRight size={17} />

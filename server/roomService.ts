@@ -86,6 +86,7 @@ export interface RoomRepository {
   getPlayerRack(roomId: string, uid: string): Promise<PlayerRackDoc | null>;
   savePlayerRack(rack: PlayerRackDoc): Promise<void>;
   deletePlayerRack?(roomId: string, uid: string): Promise<void>;
+  getMessage?(roomId: string, messageId: string): Promise<ChatMessageDoc | null>;
   addMessage(msg: ChatMessageDoc): Promise<void>;
   listMessages(roomId: string): Promise<ChatMessageDoc[]>;
   deleteRoomDoc?(roomId: string): Promise<void>;
@@ -917,6 +918,7 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
       caller: CallerIdentity,
       roomId: string,
       rawText: string,
+      rawClientMessageId?: unknown,
     ): Promise<ChatMessageDoc> {
       const text = String(rawText ?? '').trim();
       if (!text) {
@@ -930,6 +932,14 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
         );
       }
 
+      let clientMessageId: string | undefined;
+      if (rawClientMessageId !== undefined && rawClientMessageId !== null) {
+        if (typeof rawClientMessageId !== 'string' || !COMMAND_ID_PATTERN.test(rawClientMessageId)) {
+          throw makeRoomError(400, 'INVALID_COMMAND_ID', 'Geçersiz mesaj kimliği.');
+        }
+        clientMessageId = rawClientMessageId;
+      }
+
       return withTx(async (tx) => {
         const room = await tx.getRoom(roomId);
         if (!room) {
@@ -939,15 +949,30 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
           throw makeRoomError(403, 'NOT_A_MEMBER', 'Mesaj göndermek için odaya katılmalısınız.');
         }
 
+        const now = nowFn();
+        const msgId = clientMessageId
+          ? `msg_${crypto
+              .createHash('sha256')
+              .update(`${caller.uid}:${clientMessageId}`, 'utf8')
+              .digest('hex')
+              .slice(0, 20)}`
+          : `msg_${now}_${crypto.randomBytes(4).toString('hex')}`;
+
+        if (clientMessageId && tx.getMessage) {
+          const existing = await tx.getMessage(roomId, msgId);
+          if (existing) {
+            return existing;
+          }
+        }
+
         const currentCount = room.messageCount ?? 0;
         if (currentCount >= MAX_CHAT_MESSAGES_PER_ROOM) {
           throw makeRoomError(429, 'CHAT_LIMIT_REACHED', 'Bu oda için sohbet mesaj sınırına ulaşıldı.');
         }
 
-        const now = nowFn();
         const member = room.members.find((m) => m.uid === caller.uid);
         const msg: ChatMessageDoc = {
-          id: `msg_${now}_${crypto.randomBytes(4).toString('hex')}`,
+          id: msgId,
           roomId,
           senderUid: caller.uid,
           senderName: member?.displayName ?? sanitizeDisplayName(caller.displayName, 0),
