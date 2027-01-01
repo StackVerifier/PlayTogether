@@ -1,91 +1,201 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
+export type ConnectionStatus = 'loading' | 'connected' | 'reconnecting' | 'offline' | 'room-closed';
 
-export interface ConnectionState {
-  status: ConnectionStatus;
-  retryCount: number;
-  simulatedOffline: boolean;
-  isConnected: boolean;
-  simulateDisconnect: () => void;
-  reconnect: () => void;
+export const MAX_AUTO_RECONNECT_ATTEMPTS = 5;
+
+export interface BackoffOptions {
+  baseMs?: number;
+  capMs?: number;
+  jitterRatio?: number;
 }
 
 /**
- * Tarayıcı online/offline olaylarını dinler ve test/demo amacıyla
- * manuel bağlantı kopma simülasyonu ile otomatik yeniden bağlanma akışı sunar.
+ * Computes capped exponential backoff delay with +/- jitter (default ±20%).
  */
-export function useConnectionManager(): ConnectionState {
-  const [browserOnline, setBrowserOnline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
-  );
-  const [simulatedOffline, setSimulatedOffline] = useState(false);
-  const [reconnecting, setReconnecting] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
-  const timerRef = useRef<number | null>(null);
+export function computeBackoffDelayMs(
+  attempt: number,
+  rng: () => number = Math.random,
+  options: BackoffOptions = {},
+): number {
+  const { baseMs = 1000, capMs = 15_000, jitterRatio = 0.2 } = options;
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  const raw = Math.min(capMs, baseMs * 2 ** safeAttempt);
+  const jitterSpan = raw * jitterRatio;
+  const delta = (rng() * 2 - 1) * jitterSpan;
+  return Math.max(250, Math.round(raw + delta));
+}
 
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
+export interface RoomConnectionOptions {
+  enabled: boolean;
+  heartbeatIntervalMs?: number;
+  probe: () => Promise<'ok' | 'room-closed'>;
+}
+
+export interface RoomConnectionState {
+  status: ConnectionStatus;
+  isConnected: boolean;
+  retryCount: number;
+  lastSyncedAt: number | null;
+  reconnectNow: () => void;
+}
+
+/**
+ * Tracks real room transport health via server snapshot probes,
+ * browser online/offline transitions, tab visibility recovery,
+ * and capped exponential backoff retries.
+ */
+export function useRoomConnection({
+  enabled,
+  heartbeatIntervalMs = 25_000,
+  probe,
+}: RoomConnectionOptions): RoomConnectionState {
+  const [status, setStatus] = useState<ConnectionStatus>(enabled ? 'loading' : 'offline');
+  const [retryCount, setRetryCount] = useState(0);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  const probeRef = useRef(probe);
+  const retryTimerRef = useRef<number | null>(null);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const closedRef = useRef(false);
+  const attemptRef = useRef(0);
+
+  useEffect(() => {
+    probeRef.current = probe;
+  }, [probe]);
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
     }
   }, []);
 
+  const runProbeRef = useRef<(isManual?: boolean) => Promise<void>>(async () => {});
+
   useEffect(() => {
+    runProbeRef.current = async (isManual = false) => {
+      if (!enabled || !mountedRef.current || closedRef.current || inFlightRef.current) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        clearRetryTimer();
+        setStatus('offline');
+        return;
+      }
+
+      if (isManual) {
+        clearRetryTimer();
+        attemptRef.current = 0;
+        setRetryCount(0);
+      }
+
+      inFlightRef.current = true;
+      try {
+        const result = await probeRef.current();
+        if (!mountedRef.current) return;
+
+        if (result === 'room-closed') {
+          closedRef.current = true;
+          clearRetryTimer();
+          setStatus('room-closed');
+          return;
+        }
+
+        clearRetryTimer();
+        attemptRef.current = 0;
+        setRetryCount(0);
+        setLastSyncedAt(Date.now());
+        setStatus('connected');
+      } catch {
+        if (!mountedRef.current || closedRef.current) return;
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setStatus('offline');
+          return;
+        }
+
+        const nextAttempt = attemptRef.current + 1;
+        attemptRef.current = nextAttempt;
+        setRetryCount(nextAttempt);
+
+        if (nextAttempt <= MAX_AUTO_RECONNECT_ATTEMPTS) {
+          setStatus('reconnecting');
+          const delay = computeBackoffDelayMs(nextAttempt - 1);
+          clearRetryTimer();
+          retryTimerRef.current = window.setTimeout(() => {
+            void runProbeRef.current(false);
+          }, delay);
+        } else {
+          setStatus('offline');
+        }
+      } finally {
+        inFlightRef.current = false;
+      }
+    };
+  }, [enabled, clearRetryTimer]);
+
+  const reconnectNow = useCallback(() => {
+    void runProbeRef.current(true);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    closedRef.current = false;
+    attemptRef.current = 0;
+
+    if (!enabled) {
+      return () => {
+        mountedRef.current = false;
+        clearRetryTimer();
+      };
+    }
+
+    const initTimer = window.setTimeout(() => {
+      void runProbeRef.current(true);
+    }, 0);
+
     const handleOnline = () => {
-      setBrowserOnline(true);
-      setReconnecting(false);
-      setRetryCount(0);
+      void runProbeRef.current(true);
     };
     const handleOffline = () => {
-      setBrowserOnline(false);
-      setReconnecting(false);
+      clearRetryTimer();
+      if (!closedRef.current) {
+        setStatus('offline');
+      }
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !closedRef.current) {
+        void runProbeRef.current(false);
+      }
+    };
+
+    const heartbeatId = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !closedRef.current) {
+        void runProbeRef.current(false);
+      }
+    }, heartbeatIntervalMs);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
+      mountedRef.current = false;
+      window.clearTimeout(initTimer);
+      window.clearInterval(heartbeatId);
+      clearRetryTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      clearTimer();
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [clearTimer]);
-
-  const simulateDisconnect = useCallback(() => {
-    clearTimer();
-    setSimulatedOffline(true);
-    setReconnecting(false);
-    setRetryCount((prev) => prev + 1);
-  }, [clearTimer]);
-
-  const reconnect = useCallback(() => {
-    clearTimer();
-    setReconnecting(true);
-    setRetryCount((prev) => prev + 1);
-    timerRef.current = window.setTimeout(() => {
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        setSimulatedOffline(false);
-        setBrowserOnline(true);
-        setReconnecting(false);
-      } else {
-        setReconnecting(false);
-      }
-    }, 900);
-  }, [clearTimer]);
-
-  const isConnected = browserOnline && !simulatedOffline && !reconnecting;
-  const status: ConnectionStatus = reconnecting
-    ? 'reconnecting'
-    : isConnected
-      ? 'connected'
-      : 'disconnected';
+  }, [enabled, heartbeatIntervalMs, clearRetryTimer]);
 
   return {
-    status,
+    status: enabled ? status : 'offline',
+    isConnected: enabled && status === 'connected',
     retryCount,
-    simulatedOffline,
-    isConnected,
-    simulateDisconnect,
-    reconnect,
+    lastSyncedAt,
+    reconnectNow,
   };
 }

@@ -24,9 +24,10 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { clearStoredActiveRoom } from '../../App';
 import { ALPHABET_ORDER, BINGO_BONUS, LANGUAGE_LABELS } from '../../game/config';
-import { useConnectionManager } from '../../game/connection';
+import { useRoomConnection } from '../../game/connection';
 import { getDefaultDictionary } from '../../game/dictionary';
 import { calculateMoveScore } from '../../game/scoring';
 import type { PlacedTile, Tile } from '../../game/types';
@@ -36,12 +37,14 @@ import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import {
   closeRoomApi,
   getInviteApi,
+  getRoomSnapshotApi,
   leaveRoomApi,
   roomActionApi,
   type ApiError,
   type PlayerRackDoc,
   type RoomDoc,
 } from '../../lib/roomApi';
+
 import { MiniChat } from '../rooms/MiniChat';
 import { GameBoard } from './GameBoard';
 import { GameOverModal } from './GameOverModal';
@@ -69,6 +72,13 @@ interface PendingBlankPlacement {
 type MobileSheet = 'rules' | 'scores' | 'history' | 'chat' | null;
 type DesktopSideTab = 'rules' | 'scores' | 'chat';
 
+function makeCommandId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `cmd_${crypto.randomUUID()}`;
+  }
+  return `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function formatTimer(seconds: number): string {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
@@ -82,7 +92,6 @@ export function WordGamePage({
   onExitToLobby,
 }: WordGamePageProps) {
   const { user } = useAuth();
-  const connection = useConnectionManager();
 
   const [room, setRoom] = useState<RoomDoc>(initialRoom);
   const [myRack, setMyRack] = useState<Tile[]>([]);
@@ -91,6 +100,8 @@ export function WordGamePage({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
 
   const [infoOpen, setInfoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -107,22 +118,62 @@ export function WordGamePage({
   const [timeLeftSec, setTimeLeftSec] = useState<number | null>(
     initialRoom.turnDurationSec > 0 ? initialRoom.turnDurationSec : null,
   );
+  const timeoutSentKeyRef = useRef<string | null>(null);
+
+  const markRoomClosed = useCallback(() => {
+    clearStoredActiveRoom();
+    setRoomDeleted(true);
+  }, []);
+
+  const probeRoom = useCallback(async (): Promise<'ok' | 'room-closed'> => {
+    try {
+      const snap = await getRoomSnapshotApi(room.roomId);
+      setRoom(snap.room);
+      if (snap.room.status !== 'waiting') {
+        setMyRack(snap.rack);
+      }
+      if (snap.inviteToken) {
+        setInviteToken(snap.inviteToken);
+      }
+      setServerOffsetMs(snap.serverNow - Date.now());
+      return 'ok';
+    } catch (err) {
+      const apiErr = err as Partial<ApiError>;
+      if (apiErr.status === 404 || apiErr.code === 'ROOM_NOT_FOUND' || apiErr.code === 'NOT_A_MEMBER') {
+        markRoomClosed();
+        return 'room-closed';
+      }
+      throw err;
+    }
+  }, [room.roomId, markRoomClosed]);
+
+  const connection = useRoomConnection({
+    enabled: Boolean(user && room.roomId && !roomDeleted),
+    probe: probeRoom,
+  });
 
   // Realtime room subscription (gated by auth.currentUser)
   useEffect(() => {
-    if (!user || !room.roomId) return;
+    if (!user || !room.roomId || roomDeleted) return;
 
     const unsub = onSnapshot(
       doc(db, 'rooms', room.roomId),
       (snap) => {
         if (!snap.exists()) {
-          setRoomDeleted(true);
+          markRoomClosed();
           return;
         }
         const next = snap.data() as RoomDoc;
         setRoom(next);
       },
       (err) => {
+        if ((err as { code?: string })?.code === 'permission-denied') {
+          // Verify whether room was deleted or access was revoked without flashing a red error
+          void probeRoom().catch(() => {
+            // transient error handled by useRoomConnection backoff
+          });
+          return;
+        }
         try {
           handleFirestoreError(err, OperationType.GET, `rooms/${room.roomId}`);
         } catch {
@@ -132,15 +183,14 @@ export function WordGamePage({
     );
 
     return () => unsub();
-  }, [user, room.roomId]);
+  }, [user, room.roomId, roomDeleted, markRoomClosed, probeRoom]);
 
   const isHost = Boolean(user && room.hostUid === user.uid);
   const isMember = Boolean(user && room.memberIds.includes(user.uid));
 
   // Private per-player rack subscription (only the authenticated owning member can read it)
   useEffect(() => {
-    if (!user || !isMember || !room.roomId || room.status === 'waiting') {
-      setMyRack([]);
+    if (!user || !isMember || !room.roomId || room.status === 'waiting' || roomDeleted) {
       return;
     }
 
@@ -155,6 +205,9 @@ export function WordGamePage({
         setMyRack(Array.isArray(data.rack) ? data.rack : []);
       },
       (err) => {
+        if ((err as { code?: string })?.code === 'permission-denied') {
+          return;
+        }
         try {
           handleFirestoreError(err, OperationType.GET, `rooms/${room.roomId}/racks/${user.uid}`);
         } catch {
@@ -164,30 +217,17 @@ export function WordGamePage({
     );
 
     return () => unsub();
-  }, [user, isMember, room.roomId, room.status]);
+  }, [user, isMember, room.roomId, room.status, roomDeleted]);
 
   // Fetch invite token for private room members if missing
   useEffect(() => {
-    if (!user || room.visibility !== 'private' || inviteToken) return;
+    if (!user || room.visibility !== 'private' || inviteToken || roomDeleted) return;
     getInviteApi(room.roomId)
       .then((res) => setInviteToken(res.inviteToken))
       .catch(() => {
         // ignored
       });
-  }, [user, room.roomId, room.visibility, inviteToken]);
-
-  // Best-effort keepalive leave on tab close so empty rooms are purged cleanly
-  useEffect(() => {
-    const handlePageHide = () => {
-      if (user && room.roomId && !roomDeleted) {
-        leaveRoomApi(room.roomId).catch(() => {
-          // ignored during unload
-        });
-      }
-    };
-    window.addEventListener('pagehide', handlePageHide);
-    return () => window.removeEventListener('pagehide', handlePageHide);
-  }, [user, room.roomId, roomDeleted]);
+  }, [user, room.roomId, room.visibility, inviteToken, roomDeleted]);
 
   const gameState = useMemo(() => {
     if (!room.gameState) return null;
@@ -214,47 +254,71 @@ export function WordGamePage({
     [gameState?.language, room.language],
   );
 
-  // Reset turn timer on turn change
+  // Clear local draft tiles when server advances the turn
   useEffect(() => {
-    if (!gameState || gameState.status !== 'playing' || gameState.turnDurationSec <= 0) {
-      setTimeLeftSec(gameState && gameState.turnDurationSec > 0 ? gameState.turnDurationSec : null);
-      return;
-    }
-    setTimeLeftSec(gameState.turnDurationSec);
+    if (!gameState || gameState.status !== 'playing') return;
     setDraftPlacements([]);
     setSelectedTileId(null);
     setSwapMode(false);
     setSwapSelectedIds([]);
-  }, [gameState?.turnNumber, gameState?.turnDurationSec, gameState?.status]);
+  }, [gameState?.turnNumber, gameState?.status]);
 
-  // Local countdown tick
+  // Authoritative server-synced countdown clock derived from room.turnStartedAt
   useEffect(() => {
     if (
       !gameState ||
       gameState.status !== 'playing' ||
-      !connection.isConnected ||
-      timeLeftSec === null ||
-      timeLeftSec <= 0
+      room.turnDurationSec <= 0 ||
+      typeof room.turnStartedAt !== 'number'
     ) {
+      setTimeLeftSec(room.turnDurationSec > 0 ? room.turnDurationSec : null);
       return;
     }
-    const id = window.setInterval(() => {
-      setTimeLeftSec((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
-    }, 1000);
+
+    const turnKey = `${room.roomId}:${gameState.turnNumber}:${room.turnStartedAt}`;
+    const tick = () => {
+      const serverNow = Date.now() + serverOffsetMs;
+      const elapsedMs = serverNow - room.turnStartedAt!;
+      const remainingSec = Math.max(0, Math.ceil((room.turnDurationSec * 1000 - elapsedMs) / 1000));
+      setTimeLeftSec(remainingSec);
+
+      // Active player triggers timeout at 0s; other members act as fallback at 0s + 2s grace
+      const thresholdMs = isMyTurn
+        ? room.turnDurationSec * 1000
+        : (room.turnDurationSec + 2) * 1000;
+      if (
+        connection.isConnected &&
+        elapsedMs >= thresholdMs &&
+        timeoutSentKeyRef.current !== turnKey
+      ) {
+        timeoutSentKeyRef.current = turnKey;
+        void roomActionApi(room.roomId, {
+          type: 'timeout',
+          commandId: makeCommandId(),
+          expectedVersion: room.version,
+        }).catch(() => {
+          // Allow retry if server rejected transiently (e.g. slight clock skew)
+          if (timeoutSentKeyRef.current === turnKey) {
+            timeoutSentKeyRef.current = null;
+          }
+        });
+      }
+    };
+
+    tick();
+    const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [gameState?.status, connection.isConnected, timeLeftSec === null]);
-
-  // Only active player sends timeout action
-  useEffect(() => {
-    if (!gameState || gameState.status !== 'playing' || !isMyTurn || !connection.isConnected) {
-      return;
-    }
-    if (timeLeftSec !== 0) return;
-
-    roomActionApi(room.roomId, { type: 'timeout' }).catch(() => {
-      // ignored
-    });
-  }, [timeLeftSec, gameState, isMyTurn, connection.isConnected, room.roomId]);
+  }, [
+    gameState?.status,
+    gameState?.turnNumber,
+    room.roomId,
+    room.turnDurationSec,
+    room.turnStartedAt,
+    room.version,
+    serverOffsetMs,
+    isMyTurn,
+    connection.isConnected,
+  ]);
 
   useEffect(() => {
     if (!feedback || feedback.type !== 'success') return;
@@ -353,24 +417,46 @@ export function WordGamePage({
     }
   };
 
+  const handleActionError = (err: unknown, fallbackMessage: string) => {
+    const apiErr = err as Partial<ApiError>;
+    if (apiErr.code === 'VERSION_CONFLICT') {
+      connection.reconnectNow();
+      setFeedback({ type: 'success', text: 'Oyun durumu güncellendi, en son hamle yüklendi.' });
+      return;
+    }
+    if (apiErr.code === 'INVALID_WORD' && apiErr.invalidWords?.length) {
+      setInvalidWordsPopup(apiErr.invalidWords);
+      setFeedback(null);
+      return;
+    }
+    if (apiErr.code === 'ROOM_NOT_FOUND' || apiErr.code === 'NOT_A_MEMBER') {
+      markRoomClosed();
+      return;
+    }
+    setFeedback({ type: 'error', text: apiErr.message || fallbackMessage });
+  };
+
   const handleStartGame = async () => {
+    if (!connection.isConnected || busy) return;
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await roomActionApi(room.roomId, { type: 'start' });
+      const res = await roomActionApi(room.roomId, {
+        type: 'start',
+        commandId: makeCommandId(),
+        expectedVersion: room.version,
+      });
       setRoom(res.room);
       setFeedback({ type: 'success', text: 'Oyun başladı! İyi eğlenceler.' });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Oyun başlatılamadı.',
-      });
+      handleActionError(err, 'Oyun başlatılamadı.');
     } finally {
       setBusy(false);
     }
   };
 
   const handleLeaveRoom = async () => {
+    setLeaveConfirmOpen(false);
     setBusy(true);
     try {
       await leaveRoomApi(room.roomId);
@@ -380,6 +466,14 @@ export function WordGamePage({
       setBusy(false);
       onExitToLobby();
     }
+  };
+
+  const requestLeaveRoom = () => {
+    if (room.status === 'playing' && !roomDeleted) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
+    void handleLeaveRoom();
   };
 
   const handleCloseRoom = async () => {
@@ -458,12 +552,14 @@ export function WordGamePage({
   };
 
   const handleSubmitMove = async () => {
-    if (!isMyTurn || busy) return;
+    if (!isMyTurn || busy || !connection.isConnected) return;
     setBusy(true);
     try {
       const res = await roomActionApi(room.roomId, {
         type: 'play',
         placements: draftPlacements,
+        commandId: makeCommandId(),
+        expectedVersion: room.version,
       });
       setRoom(res.room);
       setDraftPlacements([]);
@@ -473,21 +569,19 @@ export function WordGamePage({
         text: `Harika hamle! +${res.totalScore ?? 0} puan kazandın.`,
       });
     } catch (err) {
-      const apiErr = err as ApiError;
-      if (apiErr.code === 'INVALID_WORD' && apiErr.invalidWords?.length) {
-        setInvalidWordsPopup(apiErr.invalidWords);
-        setFeedback(null);
-      } else {
-        setFeedback({ type: 'error', text: apiErr.message || 'Hamle gönderilemedi.' });
-      }
+      handleActionError(err, 'Hamle gönderilemedi.');
     } finally {
       setBusy(false);
     }
   };
 
   const handleShuffleRack = async () => {
+    if (!connection.isConnected) return;
     try {
-      const res = await roomActionApi(room.roomId, { type: 'shuffle' });
+      const res = await roomActionApi(room.roomId, {
+        type: 'shuffle',
+        commandId: makeCommandId(),
+      });
       setRoom(res.room);
     } catch {
       // ignored
@@ -495,15 +589,19 @@ export function WordGamePage({
   };
 
   const handlePassTurn = async () => {
-    if (!isMyTurn || busy) return;
+    if (!isMyTurn || busy || !connection.isConnected) return;
     setBusy(true);
     try {
-      const res = await roomActionApi(room.roomId, { type: 'pass' });
+      const res = await roomActionApi(room.roomId, {
+        type: 'pass',
+        commandId: makeCommandId(),
+        expectedVersion: room.version,
+      });
       setRoom(res.room);
       setDraftPlacements([]);
       setSelectedTileId(null);
     } catch (err) {
-      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Pas geçilemedi.' });
+      handleActionError(err, 'Pas geçilemedi.');
     } finally {
       setBusy(false);
     }
@@ -517,19 +615,21 @@ export function WordGamePage({
   };
 
   const handleConfirmSwap = async () => {
-    if (!isMyTurn || busy) return;
+    if (!isMyTurn || busy || !connection.isConnected) return;
     setBusy(true);
     try {
-      const res = await roomActionApi(room.roomId, { type: 'swap', tileIds: swapSelectedIds });
+      const res = await roomActionApi(room.roomId, {
+        type: 'swap',
+        tileIds: swapSelectedIds,
+        commandId: makeCommandId(),
+        expectedVersion: room.version,
+      });
       setRoom(res.room);
       setSwapMode(false);
       setSwapSelectedIds([]);
       setFeedback({ type: 'success', text: `${swapSelectedIds.length} taş değiştirildi.` });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Taş değişimi yapılamadı.',
-      });
+      handleActionError(err, 'Taş değişimi yapılamadı.');
     } finally {
       setBusy(false);
     }
@@ -566,7 +666,7 @@ export function WordGamePage({
                 type="button"
                 className="topbar-icon-btn"
                 aria-label="Odalara dön ve çık"
-                onClick={handleLeaveRoom}
+                onClick={requestLeaveRoom}
               >
                 <ChevronLeft size={21} />
               </button>
@@ -599,7 +699,13 @@ export function WordGamePage({
               >
                 <span className="status-dot" />
                 <span className="status-text">
-                  {connection.status === 'connected' ? 'Çevrimiçi' : 'Koptu'}
+                  {connection.status === 'connected'
+                    ? 'Çevrimiçi'
+                    : connection.status === 'loading'
+                      ? 'Bağlanıyor...'
+                      : connection.status === 'reconnecting'
+                        ? 'Yeniden bağlanıyor...'
+                        : 'Çevrimdışı'}
                 </span>
               </span>
 
@@ -622,7 +728,7 @@ export function WordGamePage({
                       className="settings-item"
                       onClick={() => {
                         setSettingsOpen(false);
-                        handleLeaveRoom();
+                        requestLeaveRoom();
                       }}
                     >
                       <LogOut size={16} />
@@ -649,12 +755,22 @@ export function WordGamePage({
           </header>
 
           {/* Banners */}
-          {connection.status !== 'connected' && (
-            <div className="game-banner offline" role="alert">
+          {(connection.status === 'offline' || connection.status === 'reconnecting') && (
+            <div
+              className={`game-banner ${connection.status === 'reconnecting' ? 'reconnecting' : 'offline'}`}
+              role="alert"
+            >
               <span className="game-banner-content">
-                <WifiOff size={17} /> Bağlantı koptu. Hamleler duraklatıldı.
+                <WifiOff size={17} />
+                {connection.status === 'reconnecting'
+                  ? `Bağlantı yenileniyor (deneme ${connection.retryCount})... Hamleler geçici olarak duraklatıldı.`
+                  : 'Çevrimdışısın. İnternet bağlantın gelince oyun kaldığı yerden devam eder.'}
               </span>
-              <button type="button" className="btn btn-white btn-sm" onClick={connection.reconnect}>
+              <button
+                type="button"
+                className="btn btn-white btn-sm"
+                onClick={connection.reconnectNow}
+              >
                 <RefreshCw size={14} /> Yeniden Bağlan
               </button>
             </div>
@@ -1128,6 +1244,44 @@ export function WordGamePage({
             >
               Anladım
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active Match Leave Confirmation */}
+      {leaveConfirmOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-confirm-title"
+          onClick={() => setLeaveConfirmOpen(false)}
+        >
+          <div className="modal-card" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <h2 id="leave-confirm-title" style={{ fontSize: '1.25rem', marginBottom: 8 }}>
+              Oyundan ayrılmak istiyor musun?
+            </h2>
+            <p style={{ color: 'var(--ink-500)', marginBottom: 18 }}>
+              Sayfayı yenilemek veya sekme değiştirmek seni oyundan çıkarmaz. Yalnızca{' '}
+              <strong>Odadan Ayrıl</strong> seçersen odadan çıkarsın.
+            </p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-soft"
+                onClick={() => setLeaveConfirmOpen(false)}
+              >
+                Oyunda Kal
+              </button>
+              <button
+                id="confirm-leave-room-btn"
+                type="button"
+                className="btn btn-primary"
+                onClick={handleLeaveRoom}
+              >
+                Odadan Ayrıl
+              </button>
+            </div>
           </div>
         </div>
       )}

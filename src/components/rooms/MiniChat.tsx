@@ -49,6 +49,10 @@ export function MiniChat({ roomId, isMember }: MiniChatProps) {
         setError(null);
       },
       (err) => {
+        if ((err as { code?: string })?.code === 'permission-denied') {
+          setMessages([]);
+          return;
+        }
         try {
           handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/messages`);
         } catch {

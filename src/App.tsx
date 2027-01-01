@@ -9,15 +9,48 @@ import { WordGamePage } from './components/word-game/WordGamePage';
 import { AuthProvider } from './lib/authContext';
 import type { RoomDoc } from './lib/roomApi';
 
+const ACTIVE_ROOM_STORAGE_KEY = 'playtogether_active_room';
+
+export function clearStoredActiveRoom(): void {
+  try {
+    window.sessionStorage.removeItem(ACTIVE_ROOM_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function storeActiveRoom(roomId: string, inviteToken: string | null): void {
+  try {
+    window.sessionStorage.setItem(
+      ACTIVE_ROOM_STORAGE_KEY,
+      JSON.stringify({ roomId, inviteToken }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function readInitialInvite(): { roomId: string; inviteToken: string | null } | null {
   try {
     const params = new URLSearchParams(window.location.search);
     const roomId = params.get('room')?.trim();
-    if (!roomId) return null;
-    return {
-      roomId,
-      inviteToken: params.get('invite')?.trim() || null,
-    };
+    if (roomId) {
+      return {
+        roomId,
+        inviteToken: params.get('invite')?.trim() || null,
+      };
+    }
+
+    const raw = window.sessionStorage.getItem(ACTIVE_ROOM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { roomId?: unknown; inviteToken?: unknown };
+    if (typeof parsed.roomId === 'string' && parsed.roomId.trim()) {
+      return {
+        roomId: parsed.roomId.trim(),
+        inviteToken: typeof parsed.inviteToken === 'string' ? parsed.inviteToken.trim() || null : null,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -50,7 +83,7 @@ export function App() {
     setActiveRoom(room);
     setActiveInviteToken(inviteToken);
     setActiveGameId(room.gameId);
-    // Keep URL shareable without leaking invite token in history unnecessarily after joining
+    storeActiveRoom(room.roomId, room.visibility === 'private' ? inviteToken : null);
     const nextUrl =
       room.visibility === 'private' && inviteToken
         ? `/?room=${encodeURIComponent(room.roomId)}&invite=${encodeURIComponent(inviteToken)}`
@@ -62,6 +95,7 @@ export function App() {
   const handleExitRoom = () => {
     setActiveRoom(null);
     setActiveInviteToken(null);
+    clearStoredActiveRoom();
     window.history.replaceState({}, '', '/');
     setRoute('rooms');
   };
@@ -82,6 +116,7 @@ export function App() {
               initialInvite={initialInvite}
               onClearInitialInvite={() => {
                 setInitialInvite(null);
+                clearStoredActiveRoom();
                 window.history.replaceState({}, '', '/');
               }}
               onEnterRoom={handleEnterRoom}

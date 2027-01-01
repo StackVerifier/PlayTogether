@@ -337,4 +337,153 @@ describe('roomService (Phase 0: contracts, invite security, public lobby, lifecy
     now = 1001;
     expect(limiter.check('u1').allowed).toBe(true);
   });
+
+  it('deduplicates repeated commandId and rejects stale expectedVersion with 409 VERSION_CONFLICT', async () => {
+    const { repo } = createMemoryRepo();
+    const svc = createRoomService(repo);
+
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 2,
+      language: 'tr',
+    });
+    await svc.joinRoom(guest, room.roomId);
+    const started = await svc.performAction(host, room.roomId, {
+      type: 'start',
+      commandId: 'cmd_start_0001',
+      expectedVersion: 2,
+    });
+
+    const gs = started.room.gameState!;
+    const activeUid = gs.players[gs.currentPlayerIndex].id;
+    const activeCaller = activeUid === host.uid ? host : guest;
+    const startVersion = started.room.version;
+
+    // Repeated start command is deduplicated safely
+    const replayStart = await svc.performAction(host, room.roomId, {
+      type: 'start',
+      commandId: 'cmd_start_0001',
+      expectedVersion: 2,
+    });
+    expect(replayStart.deduplicated).toBe(true);
+    expect(replayStart.room.version).toBe(startVersion);
+
+    // Valid pass with commandId advances turn once
+    const firstPass = await svc.performAction(activeCaller, room.roomId, {
+      type: 'pass',
+      commandId: 'cmd_pass_0001',
+      expectedVersion: startVersion,
+    });
+    expect(firstPass.deduplicated).toBeUndefined();
+    expect(firstPass.room.version).toBe(startVersion + 1);
+    const turnAfterFirstPass = firstPass.room.gameState!.turnNumber;
+
+    // Retrying exact same pass commandId must NOT advance turn a second time
+    const replayPass = await svc.performAction(activeCaller, room.roomId, {
+      type: 'pass',
+      commandId: 'cmd_pass_0001',
+      expectedVersion: startVersion,
+    });
+    expect(replayPass.deduplicated).toBe(true);
+    expect(replayPass.room.gameState!.turnNumber).toBe(turnAfterFirstPass);
+
+    // New commandId with stale expectedVersion must return 409 VERSION_CONFLICT
+    await expect(
+      svc.performAction(activeCaller, room.roomId, {
+        type: 'pass',
+        commandId: 'cmd_pass_0002',
+        expectedVersion: startVersion,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'VERSION_CONFLICT',
+      currentVersion: startVersion + 1,
+    });
+  });
+
+  it('preserves turnStartedAt across shuffle/chat/leave and enforces strict server timeout clock', async () => {
+    let now = 5_000_000;
+    const { repo } = createMemoryRepo();
+    const svc = createRoomService(repo, () => now);
+
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 3,
+      language: 'tr',
+      turnDurationSec: 60,
+    });
+    await svc.joinRoom(guest, room.roomId);
+    await svc.joinRoom(third, room.roomId);
+    const started = await svc.performAction(host, room.roomId, { type: 'start' });
+    const initialTurnStart = started.room.turnStartedAt;
+    expect(initialTurnStart).toBe(now);
+
+    const gs = started.room.gameState!;
+    const activeUid = gs.players[gs.currentPlayerIndex].id;
+    const activeCaller = activeUid === host.uid ? host : activeUid === guest.uid ? guest : third;
+    const otherCaller = activeUid === host.uid ? guest : host;
+
+    // Advance 30s -> shuffle, chat, and another player leaving must NOT reset turnStartedAt
+    now += 30_000;
+    const afterShuffle = await svc.performAction(activeCaller, room.roomId, { type: 'shuffle' });
+    expect(afterShuffle.room.turnStartedAt).toBe(initialTurnStart);
+
+    await svc.sendChatMessage(activeCaller, room.roomId, 'Düşünüyorum');
+    const afterChat = await svc.getRoomSnapshot(activeCaller, room.roomId);
+    expect(afterChat.room.turnStartedAt).toBe(initialTurnStart);
+
+    // Non-active third player leaves -> timer still anchored to initialTurnStart
+    const leavingPlayer = activeUid === third.uid ? guest : third;
+    const afterLeave = await svc.leaveRoom(leavingPlayer, room.roomId);
+    expect(afterLeave.room?.turnStartedAt).toBe(initialTurnStart);
+
+    // Premature timeout rejected even for the active turn owner (at 30s of 60s)
+    await expect(
+      svc.performAction(activeCaller, room.roomId, { type: 'timeout' }),
+    ).rejects.toMatchObject({ status: 403, code: 'TIMEOUT_NOT_ELAPSED' });
+
+    // Still rejected at 59.9s (no early buffer)
+    now = initialTurnStart! + 59_900;
+    await expect(
+      svc.performAction(otherCaller, room.roomId, { type: 'timeout' }),
+    ).rejects.toMatchObject({ status: 403, code: 'TIMEOUT_NOT_ELAPSED' });
+
+    // Allowed at exact 60s even when triggered by another member (unblocks offline player)
+    now = initialTurnStart! + 60_000;
+    const afterTimeout = await svc.performAction(otherCaller, room.roomId, { type: 'timeout' });
+    expect(afterTimeout.room.gameState?.turnNumber).toBe(gs.turnNumber + 1);
+    expect(afterTimeout.room.turnStartedAt).toBe(now);
+  });
+
+  it('rejects malformed command payloads with clear 400 error codes', async () => {
+    const { repo } = createMemoryRepo();
+    const svc = createRoomService(repo);
+
+    const { room } = await svc.createRoom(host, {
+      gameId: 'word-game',
+      visibility: 'public',
+      maxPlayers: 2,
+    });
+    await svc.joinRoom(guest, room.roomId);
+    await svc.performAction(host, room.roomId, { type: 'start' });
+
+    await expect(svc.performAction(host, room.roomId, null)).rejects.toMatchObject({
+      status: 400,
+      code: 'INVALID_ACTION',
+    });
+    await expect(
+      svc.performAction(host, room.roomId, { type: 'pass', commandId: 'bad' }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_COMMAND_ID' });
+    await expect(
+      svc.performAction(host, room.roomId, { type: 'pass', expectedVersion: 0 }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_VERSION' });
+    await expect(
+      svc.performAction(host, room.roomId, { type: 'swap', tileIds: [] }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_PAYLOAD' });
+    await expect(
+      svc.performAction(host, room.roomId, { type: 'play', placements: [] }),
+    ).rejects.toMatchObject({ status: 400, code: 'NO_TILES_PLACED' });
+  });
 });

@@ -11,11 +11,13 @@ import {
 } from '../src/game/engine';
 import type { GameState, Language, PlacedTile } from '../src/game/types';
 import {
+  COMMAND_ID_PATTERN,
   ROOM_ID_PATTERN,
   ROOM_STALE_TTL_MS,
   type ChatMessageDoc,
   type PlayerRackDoc,
   type PublicRoomSummary,
+  type RoomCommand,
   type RoomDoc,
   type RoomMember,
   type RoomSnapshotResponse,
@@ -596,14 +598,52 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
     async performAction(
       caller: CallerIdentity,
       roomId: string,
-      payload:
-        | { type: 'start' }
-        | { type: 'play'; placements: PlacedTile[] }
-        | { type: 'pass' }
-        | { type: 'swap'; tileIds: string[] }
-        | { type: 'shuffle' }
-        | { type: 'timeout' },
-    ): Promise<{ room: RoomDoc; invalidWords?: string[]; message?: string; totalScore?: number }> {
+      rawPayload: RoomCommand | unknown,
+    ): Promise<{
+      room: RoomDoc;
+      invalidWords?: string[];
+      message?: string;
+      totalScore?: number;
+      deduplicated?: boolean;
+    }> {
+      if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+        throw makeRoomError(400, 'INVALID_ACTION', 'Geçersiz oyun komutu.');
+      }
+      const payload = rawPayload as Record<string, unknown>;
+      const actionType = payload.type;
+
+      let commandId: string | undefined;
+      if (payload.commandId !== undefined && payload.commandId !== null) {
+        if (typeof payload.commandId !== 'string' || !COMMAND_ID_PATTERN.test(payload.commandId)) {
+          throw makeRoomError(400, 'INVALID_COMMAND_ID', 'Geçersiz komut kimliği.');
+        }
+        commandId = payload.commandId;
+      }
+
+      let expectedVersion: number | undefined;
+      if (payload.expectedVersion !== undefined && payload.expectedVersion !== null) {
+        if (
+          typeof payload.expectedVersion !== 'number' ||
+          !Number.isInteger(payload.expectedVersion) ||
+          payload.expectedVersion < 1
+        ) {
+          throw makeRoomError(400, 'INVALID_VERSION', 'Geçersiz oyun sürümü.');
+        }
+        expectedVersion = payload.expectedVersion;
+      }
+
+      const appendCommand = (
+        existing: Record<string, ProcessedCommandEntry> | undefined,
+        entry: ProcessedCommandEntry,
+      ): Record<string, ProcessedCommandEntry> | undefined => {
+        if (!commandId) return existing;
+        const merged: Record<string, ProcessedCommandEntry> = { ...(existing ?? {}), [commandId]: entry };
+        const entries = Object.entries(merged);
+        if (entries.length <= 50) return merged;
+        entries.sort((a, b) => b[1].processedAt - a[1].processedAt);
+        return Object.fromEntries(entries.slice(0, 50));
+      };
+
       return withTx(async (tx) => {
         const room = await tx.getRoom(roomId);
         if (!room) {
@@ -613,9 +653,32 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
           throw makeRoomError(403, 'NOT_A_MEMBER', 'Bu odaya üye değilsiniz.');
         }
 
-        const now = nowFn();
+        const engineState = await tx.getEngineState(roomId);
 
-        if (payload.type === 'start') {
+        // Idempotency: repeated commandId returns success without double-applying
+        if (commandId && engineState?.processedCommands?.[commandId]) {
+          const cached = engineState.processedCommands[commandId];
+          return {
+            room,
+            totalScore: cached.totalScore,
+            deduplicated: true,
+          };
+        }
+
+        const currentVersion = room.version ?? 1;
+        if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+          throw makeRoomError(
+            409,
+            'VERSION_CONFLICT',
+            'Oyun durumu güncellendi. En son hamle yüklendi.',
+            { currentVersion },
+          );
+        }
+
+        const now = nowFn();
+        const nextVersion = currentVersion + 1;
+
+        if (actionType === 'start') {
           if (room.hostUid !== caller.uid) {
             throw makeRoomError(403, 'HOST_ONLY', 'Oyunu yalnızca oda kurucusu başlatabilir.');
           }
@@ -640,30 +703,38 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
 
           const updated = await persistGameState(tx, room, freshState, 'playing', now, {
             turnStartedAt: now,
+            version: nextVersion,
+            processedCommands: appendCommand(engineState?.processedCommands, {
+              version: nextVersion,
+              processedAt: now,
+            }),
           });
           return { room: updated };
         }
 
-        const engineState = await tx.getEngineState(roomId);
         const fullState = await hydrateGameState(tx, room, engineState);
         const dict = getDefaultDictionary(fullState.language);
 
-        if (payload.type === 'shuffle') {
+        if (actionType === 'shuffle') {
           const shuffled = shufflePlayerRack(fullState, caller.uid);
           const updated = await persistGameState(tx, room, shuffled, room.status, now, {
             turnStartedAt: room.turnStartedAt ?? null,
-            processedCommands: engineState?.processedCommands,
+            version: nextVersion,
+            processedCommands: appendCommand(engineState?.processedCommands, {
+              version: nextVersion,
+              processedAt: now,
+            }),
           });
           return { room: updated };
         }
 
-        if (payload.type === 'timeout') {
-          const currentPlayer = fullState.players[fullState.currentPlayerIndex];
-          const isTurnOwner = Boolean(currentPlayer && currentPlayer.id === caller.uid);
-          const baseline = room.turnStartedAt ?? room.updatedAt;
+        if (actionType === 'timeout') {
+          const baseline = room.turnStartedAt;
           const durationElapsed =
-            room.turnDurationSec > 0 && now - baseline >= (room.turnDurationSec - 3) * 1000;
-          if (!isTurnOwner && !durationElapsed) {
+            room.turnDurationSec > 0 &&
+            typeof baseline === 'number' &&
+            now - baseline >= room.turnDurationSec * 1000;
+          if (!durationElapsed) {
             throw makeRoomError(403, 'TIMEOUT_NOT_ELAPSED', 'Tur süresi henüz dolmadı.');
           }
           const res = handleTurnTimeout(fullState, { isConnected: true, timestamp: now });
@@ -673,12 +744,16 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
           const nextStatus: RoomStatus = res.state.status === 'finished' ? 'finished' : 'playing';
           const updated = await persistGameState(tx, room, res.state, nextStatus, now, {
             turnStartedAt: nextStatus === 'finished' ? null : now,
-            processedCommands: engineState?.processedCommands,
+            version: nextVersion,
+            processedCommands: appendCommand(engineState?.processedCommands, {
+              version: nextVersion,
+              processedAt: now,
+            }),
           });
           return { room: updated };
         }
 
-        if (payload.type === 'pass') {
+        if (actionType === 'pass') {
           const res = passTurn(fullState, caller.uid, { isConnected: true, timestamp: now });
           if (!res.ok) {
             throw makeRoomError(res.errorCode === 'OUT_OF_TURN' ? 403 : 400, res.errorCode, res.message);
@@ -686,14 +761,25 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
           const nextStatus: RoomStatus = res.state.status === 'finished' ? 'finished' : 'playing';
           const updated = await persistGameState(tx, room, res.state, nextStatus, now, {
             turnStartedAt: nextStatus === 'finished' ? null : now,
-            processedCommands: engineState?.processedCommands,
+            version: nextVersion,
+            processedCommands: appendCommand(engineState?.processedCommands, {
+              version: nextVersion,
+              processedAt: now,
+            }),
           });
           return { room: updated };
         }
 
-        if (payload.type === 'swap') {
-          const tileIds = Array.isArray(payload.tileIds) ? payload.tileIds : [];
-          const res = swapTiles(fullState, caller.uid, tileIds, {
+        if (actionType === 'swap') {
+          const rawTileIds = payload.tileIds;
+          if (
+            !Array.isArray(rawTileIds) ||
+            rawTileIds.length === 0 ||
+            !rawTileIds.every((id) => typeof id === 'string' && id.trim().length > 0)
+          ) {
+            throw makeRoomError(400, 'INVALID_PAYLOAD', 'Değiştirilecek taş seçmelisiniz.');
+          }
+          const res = swapTiles(fullState, caller.uid, rawTileIds as string[], {
             isConnected: true,
             timestamp: now,
           });
@@ -702,14 +788,32 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
           }
           const updated = await persistGameState(tx, room, res.state, room.status, now, {
             turnStartedAt: now,
-            processedCommands: engineState?.processedCommands,
+            version: nextVersion,
+            processedCommands: appendCommand(engineState?.processedCommands, {
+              version: nextVersion,
+              processedAt: now,
+            }),
           });
           return { room: updated };
         }
 
-        if (payload.type === 'play') {
-          const placements = Array.isArray(payload.placements) ? payload.placements : [];
-          const res = playMove(fullState, caller.uid, placements, dict, {
+        if (actionType === 'play') {
+          const rawPlacements = payload.placements;
+          if (
+            !Array.isArray(rawPlacements) ||
+            rawPlacements.length === 0 ||
+            !rawPlacements.every(
+              (p) =>
+                p &&
+                typeof p === 'object' &&
+                Number.isInteger((p as { row?: unknown }).row) &&
+                Number.isInteger((p as { col?: unknown }).col) &&
+                typeof (p as { tile?: { id?: unknown } }).tile?.id === 'string',
+            )
+          ) {
+            throw makeRoomError(400, 'NO_TILES_PLACED', 'Tahtaya en az bir geçerli taş yerleştirmelisiniz.');
+          }
+          const res = playMove(fullState, caller.uid, rawPlacements as PlacedTile[], dict, {
             isConnected: true,
             timestamp: now,
           });
@@ -722,13 +826,19 @@ export function createRoomService(repo: RoomRepository, nowFn: () => number = Da
             );
           }
           const nextStatus: RoomStatus = res.state.status === 'finished' ? 'finished' : 'playing';
+          const totalScore = res.breakdown?.totalScore ?? 0;
           const updated = await persistGameState(tx, room, res.state, nextStatus, now, {
             turnStartedAt: nextStatus === 'finished' ? null : now,
-            processedCommands: engineState?.processedCommands,
+            version: nextVersion,
+            processedCommands: appendCommand(engineState?.processedCommands, {
+              version: nextVersion,
+              totalScore,
+              processedAt: now,
+            }),
           });
           return {
             room: updated,
-            totalScore: res.breakdown?.totalScore ?? 0,
+            totalScore,
           };
         }
 
