@@ -1,5 +1,6 @@
 import {
   applyMove,
+  getGameStatus,
   getLegalMoves,
   isInCheck,
   isInsufficientMaterial,
@@ -12,6 +13,7 @@ import type {
   ChessHint,
   ChessMove,
   ChessState,
+  CoachFeedback,
   PieceType,
 } from './types';
 
@@ -443,4 +445,149 @@ export function getBestMoveHint(state: ChessState): ChessHint | null {
   }
 
   return { move, reason };
+}
+
+export function chooseLearningAiMove(
+  state: ChessState,
+  level: 1 | 2,
+  rng: () => number = Math.random,
+): ChessMove | null {
+  const budgetMs = level === 1 ? 60 : 70;
+  const jitter = level === 1 ? 240 : 110;
+  const ranked = searchRootMoves(state, 1, budgetMs);
+  if (ranked.length === 0) return null;
+
+  if (level === 2 && ranked[0].score >= MATE_SCORE - 2) {
+    return ranked[0].move;
+  }
+
+  const jittered = ranked.map((entry) => ({
+    move: entry.move,
+    score: entry.score + (rng() - 0.5) * jitter,
+  }));
+  jittered.sort((a, b) => b.score - a.score);
+  return jittered[0].move;
+}
+
+function sameMoveKey(a: ChessMove, b: ChessMove): boolean {
+  return (
+    a.from.row === b.from.row &&
+    a.from.col === b.from.col &&
+    a.to.row === b.to.row &&
+    a.to.col === b.to.col &&
+    (a.promotion ?? '') === (b.promotion ?? '')
+  );
+}
+
+export function analyzeLearningMove(prevState: ChessState, move: ChessMove): CoachFeedback {
+  const nextState = applyMove(prevState, move, { computeSan: true });
+  const nextStatus = getGameStatus(nextState);
+  const fromAlg = squareToAlgebraic(move.from);
+  const toAlg = squareToAlgebraic(move.to);
+  const pieceName = PIECE_NAME_NOMINATIVE[move.piece.type];
+
+  if (nextStatus === 'checkmate') {
+    return {
+      grade: 'brilliant',
+      title: 'Şah Mat! Mükemmel Hamle!',
+      message: `${pieceName} ile ${fromAlg} → ${toAlg} oynayarak oyunu tek hamlede bitirdin.`,
+      tip: 'Şahın kaçış karelerini kapatıp rakibe savunma şansı bırakmadın.',
+    };
+  }
+
+  const ranked = searchRootMoves(prevState, 2, 80);
+  if (ranked.length === 0) {
+    return {
+      grade: 'good',
+      title: 'Sağlam Hamle',
+      message: `${pieceName} ile ${fromAlg} → ${toAlg} hamlesi oynandı.`,
+    };
+  }
+
+  const bestEntry = ranked[0];
+  const playedEntry = ranked.find((entry) => sameMoveKey(entry.move, move));
+  const bestFromAlg = squareToAlgebraic(bestEntry.move.from);
+  const bestToAlg = squareToAlgebraic(bestEntry.move.to);
+
+  let delta = 0;
+  if (playedEntry) {
+    delta = bestEntry.score - playedEntry.score;
+  } else {
+    // Fallback if move wasn't in ranked list (e.g., partial abort edge case)
+    const fallbackCtx: SearchContext = {
+      deadline: Date.now() + 40,
+      aborted: false,
+      nodes: 0,
+    };
+    const playedScore = -negamax(nextState, 1, -MATE_SCORE - 10, MATE_SCORE + 10, 1, fallbackCtx);
+    delta = fallbackCtx.aborted ? 0 : bestEntry.score - playedScore;
+  }
+
+  const givesCheck = isInCheck(nextState.board, nextState.turn);
+  const sameAsBest = sameMoveKey(bestEntry.move, move);
+
+  if (delta > 230 && !sameAsBest) {
+    return {
+      grade: 'blunder',
+      title: 'Dikkat! Büyük Fırsat / Taş Kaybı',
+      message: `${fromAlg} → ${toAlg} hamlesinden sonra rakip ciddi bir üstünlük yakalayabilir.`,
+      tip: `Daha güvenli bir seçenek olarak ${bestFromAlg} → ${bestToAlg} hamlesini incele.`,
+      suggestedMove: { from: bestEntry.move.from, to: bestEntry.move.to },
+      canUndoRetry: true,
+    };
+  }
+
+  if (delta > 95 && !sameAsBest) {
+    return {
+      grade: 'inaccuracy',
+      title: 'Daha İyisi Vardı',
+      message: `${fromAlg} → ${toAlg} yasal bir hamle ancak daha aktif bir seçenek bulunuyor.`,
+      tip: `Koç önerisi: ${bestFromAlg} → ${bestToAlg} hamlesi konumunu daha çok güçlendirir.`,
+      suggestedMove: { from: bestEntry.move.from, to: bestEntry.move.to },
+      canUndoRetry: true,
+    };
+  }
+
+  if (
+    delta <= 40 &&
+    (Boolean(move.captured) || Boolean(move.isCastle) || Boolean(move.promotion) || givesCheck)
+  ) {
+    let reason = `${fromAlg} → ${toAlg} çok güçlü bir hamle.`;
+    if (move.promotion) {
+      reason = `Piyonunu ${toAlg} karesinde terfi ettirerek büyük güç kazandın!`;
+    } else if (move.isCastle === 'K' || move.isCastle === 'Q') {
+      reason = 'Rok yaparak şahını güvene aldın ve kaleni oyuna soktun!';
+    } else if (move.captured) {
+      reason = `${PIECE_NAME_ACCUSATIVE[move.captured.type]} alarak materyal üstünlüğü kazandın${givesCheck ? ' ve şah çektin!' : '.'}`;
+    } else if (givesCheck) {
+      reason = `${fromAlg} → ${toAlg} ile şah çekerek rakibi savunmaya zorladın!`;
+    }
+    return {
+      grade: 'brilliant',
+      title: 'Harika Hamle!',
+      message: reason,
+      tip: 'İnisiyatifi elinde tutmaya devam et.',
+    };
+  }
+
+  let goodMessage = `${pieceName} ile ${fromAlg} → ${toAlg} dengeli ve güvenli bir hamle.`;
+  if (move.isCastle) {
+    goodMessage = 'Rok ile şahını korudun ve kalelerini aktif hale getirdin.';
+  } else if (givesCheck) {
+    goodMessage = `${fromAlg} → ${toAlg} hamlesi rakip şaha baskı kurdu.`;
+  } else if (
+    (move.to.row === 3 || move.to.row === 4) &&
+    (move.to.col === 3 || move.to.col === 4)
+  ) {
+    goodMessage = `Merkezi kontrol ederek (${toAlg}) taşlarına daha geniş hareket alanı açtın.`;
+  } else if (move.piece.type === 'n' || move.piece.type === 'b') {
+    goodMessage = `${pieceName} taşını ${toAlg} karesine geliştirerek oyuna aktif katkı sağladın.`;
+  }
+
+  return {
+    grade: 'good',
+    title: 'İyi Hamle',
+    message: goodMessage,
+    tip: 'Bir sonraki hamleden önce rakibin yanıtını ve korumasız taşları gözden geçir.',
+  };
 }

@@ -62,13 +62,56 @@ export interface ChessState {
 
 export type ChessDifficulty = 'easy' | 'medium' | 'hard' | 'master';
 
-export type ChessMode = 'ai' | 'local' | 'puzzle';
+export type ChessMode = 'learn' | 'ai' | 'local' | 'puzzle';
 
 export type ChessThemeId = 'classic' | 'pastel' | 'wood';
 
 export interface ChessHint {
   move: ChessMove;
   reason: string;
+}
+
+export type CoachGrade = 'brilliant' | 'good' | 'inaccuracy' | 'blunder';
+
+export interface CoachFeedback {
+  grade: CoachGrade;
+  title: string;
+  message: string;
+  tip?: string;
+  suggestedMove?: { from: Square; to: Square };
+  canUndoRetry?: boolean;
+}
+
+export interface ChessGuidedStep {
+  id: string;
+  conceptTitle: string;
+  pieceRule: string;
+  prompt: string;
+  targetFrom: string;
+  targetTo: string;
+  promotion?: PromotionPiece;
+  successText: string;
+  aiReply?: {
+    from: string;
+    to: string;
+    promotion?: PromotionPiece;
+    note: string;
+  };
+}
+
+export interface ChessLearningMatch {
+  id: 'learn-1' | 'learn-2';
+  matchNumber: 1 | 2;
+  title: string;
+  shortTitle: string;
+  subtitle: string;
+  summary: string;
+  initialFen: string;
+  playerColor: Color;
+  aiLevel: 1 | 2;
+  guidedSteps: ChessGuidedStep[];
+  freePlayIntro: string;
+  completionTips: string[];
 }
 
 export interface ChessPuzzleMove {
@@ -96,6 +139,8 @@ export interface ChessStats {
   streak: number;
   bestStreak: number;
   solvedPuzzleIds: string[];
+  completedLessonIds: string[];
+  learnIntroDismissed: boolean;
   theme: ChessThemeId;
   tutorialSeen: boolean;
 }

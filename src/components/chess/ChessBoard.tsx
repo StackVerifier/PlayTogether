@@ -22,6 +22,7 @@ interface ChessBoardProps {
   lastMove: ChessMove | null;
   checkedKingSquare: Square | null;
   hintSquares?: { from: Square; to: Square } | null;
+  coachSquares?: { from: Square; to: Square } | null;
   pendingPromotion?: {
     from: Square;
     to: Square;
@@ -43,6 +44,7 @@ export function ChessBoard({
   lastMove,
   checkedKingSquare,
   hintSquares = null,
+  coachSquares = null,
   pendingPromotion = null,
   disabled = false,
   onSquareClick,
@@ -70,6 +72,8 @@ export function ChessBoard({
             const isCheck = checkedKingSquare?.row === row && checkedKingSquare?.col === col;
             const isHintFrom = hintSquares?.from.row === row && hintSquares?.from.col === col;
             const isHintTo = hintSquares?.to.row === row && hintSquares?.to.col === col;
+            const isCoachFrom = coachSquares?.from.row === row && coachSquares?.from.col === col;
+            const isCoachTo = coachSquares?.to.row === row && coachSquares?.to.col === col;
 
             const matchingTarget = legalTargets.find(
               (m) => m.to.row === row && m.to.col === col,
@@ -89,6 +93,8 @@ export function ChessBoard({
               isSelected ? 'is-selected' : '',
               isLastFrom || isLastTo ? 'is-last-move' : '',
               isHintFrom || isHintTo ? 'is-hint' : '',
+              isCoachFrom ? 'is-coach-from' : '',
+              isCoachTo ? 'is-coach-to' : '',
               isCheck ? 'is-in-check' : '',
             ]
               .filter(Boolean)

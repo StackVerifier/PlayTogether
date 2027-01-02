@@ -1,22 +1,32 @@
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUpDown,
   Bot,
   CheckCircle2,
+  FastForward,
   GraduationCap,
   Info,
   Lightbulb,
   LogOut,
+  Play,
   Puzzle,
   RotateCcw,
+  Sparkles,
   Trophy,
   Undo2,
   Users,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { chooseBestMove, getBestMoveHint } from '../../chess/ai';
 import {
+  analyzeLearningMove,
+  chooseBestMove,
+  chooseLearningAiMove,
+  getBestMoveHint,
+} from '../../chess/ai';
+import {
+  algebraicToSquare,
   applyMove,
   createInitialState,
   findKing,
@@ -30,6 +40,7 @@ import {
   parseFen,
   squareToAlgebraic,
 } from '../../chess/engine';
+import { CHESS_LEARNING_MATCHES, getMoveMatchingAlg } from '../../chess/lessons';
 import { CHESS_PUZZLES } from '../../chess/puzzles';
 import { loadChessStats, saveChessStats } from '../../chess/storage';
 import type {
@@ -40,6 +51,7 @@ import type {
   ChessState,
   ChessStats,
   ChessThemeId,
+  CoachFeedback,
   Color,
   PromotionPiece,
   Square,
@@ -78,6 +90,16 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
   const [autoFlipLocal, setAutoFlipLocal] = useState(false);
   const [puzzleIndex, setPuzzleIndex] = useState(0);
 
+  const [lessonIndex, setLessonIndex] = useState(0);
+  const [learnPhase, setLearnPhase] = useState<'guided' | 'free-play'>('guided');
+  const [learnStepIndex, setLearnStepIndex] = useState(0);
+  const [coachFeedback, setCoachFeedback] = useState<CoachFeedback | null>(null);
+  const [coachNudge, setCoachNudge] = useState<string | null>(null);
+  const [lastAiNote, setLastAiNote] = useState<string | null>(null);
+  const [learnSnapshots, setLearnSnapshots] = useState<
+    Array<{ state: ChessState; phase: 'guided' | 'free-play'; stepIndex: number }>
+  >([]);
+
   const [gameState, setGameState] = useState<ChessState>(() => createInitialState());
   const [snapshots, setSnapshots] = useState<ChessState[]>([]);
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
@@ -91,7 +113,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
   const [puzzleFeedback, setPuzzleFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [aiThinking, setAiThinking] = useState(false);
 
-  const [tutorialOpen, setTutorialOpen] = useState(() => !loadChessStats().tutorialSeen);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
   const [exitOpen, setExitOpen] = useState(false);
@@ -101,22 +123,44 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
   const recordedOutcomeRef = useRef<boolean>(false);
 
   const activePuzzle = CHESS_PUZZLES[puzzleIndex] ?? CHESS_PUZZLES[0];
-  const aiColor: Color = otherColor(humanColor);
+  const activeLesson = CHESS_LEARNING_MATCHES[lessonIndex] ?? CHESS_LEARNING_MATCHES[0];
+  const activeStep =
+    mode === 'learn' && learnPhase === 'guided'
+      ? activeLesson.guidedSteps[learnStepIndex] ?? null
+      : null;
+
+  const aiColor: Color = mode === 'learn' ? otherColor(activeLesson.playerColor) : otherColor(humanColor);
+  const activePlayerColor: Color = mode === 'learn' ? activeLesson.playerColor : humanColor;
   const status = useMemo(() => getGameStatus(gameState), [gameState]);
   const gameOver = isGameOverStatus(status) || Boolean(puzzleFeedback?.ok);
   const anyModalOpen = tutorialOpen || infoOpen || restartOpen || exitOpen;
 
   const isBoardFlipped = useMemo(() => {
     if (mode === 'puzzle') return activePuzzle.fen.split(' ')[1] === 'b' ? !manualFlip : manualFlip;
+    if (mode === 'learn') return activeLesson.playerColor === 'b' ? !manualFlip : manualFlip;
     if (mode === 'ai') return humanColor === 'b' ? !manualFlip : manualFlip;
     if (autoFlipLocal) return gameState.turn === 'b' ? !manualFlip : manualFlip;
     return manualFlip;
-  }, [mode, activePuzzle.fen, humanColor, autoFlipLocal, gameState.turn, manualFlip]);
+  }, [mode, activePuzzle.fen, activeLesson.playerColor, humanColor, autoFlipLocal, gameState.turn, manualFlip]);
 
   const legalTargets = useMemo(() => {
     if (!selectedSquare || gameOver) return [];
     return getLegalMovesFrom(gameState, selectedSquare.row, selectedSquare.col);
   }, [gameState, selectedSquare, gameOver]);
+
+  const coachSquares = useMemo<{ from: Square; to: Square } | null>(() => {
+    if (mode !== 'learn' || gameOver || aiThinking) return null;
+    if (learnPhase === 'guided' && activeStep) {
+      return {
+        from: algebraicToSquare(activeStep.targetFrom),
+        to: algebraicToSquare(activeStep.targetTo),
+      };
+    }
+    if (learnPhase === 'free-play' && coachFeedback?.suggestedMove) {
+      return coachFeedback.suggestedMove;
+    }
+    return null;
+  }, [mode, gameOver, aiThinking, learnPhase, activeStep, coachFeedback?.suggestedMove]);
 
   const checkedKingSquare = useMemo(() => {
     if (status === 'check' || status === 'checkmate') {
@@ -148,6 +192,9 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
 
   const whiteName = useMemo(() => {
     if (mode === 'puzzle') return 'Sen (Beyaz)';
+    if (mode === 'learn') {
+      return profile.configured && profile.displayName ? profile.displayName : 'Sen';
+    }
     if (mode === 'ai') {
       if (humanColor === 'w') return profile.configured && profile.displayName ? profile.displayName : 'Sen';
       return `YZ (${DIFFICULTY_OPTIONS.find((d) => d.id === difficulty)?.label ?? 'Orta'})`;
@@ -157,12 +204,15 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
 
   const blackName = useMemo(() => {
     if (mode === 'puzzle') return 'Siyah';
+    if (mode === 'learn') {
+      return `Koç YZ (Maç ${activeLesson.matchNumber})`;
+    }
     if (mode === 'ai') {
       if (humanColor === 'b') return profile.configured && profile.displayName ? profile.displayName : 'Sen';
       return `YZ (${DIFFICULTY_OPTIONS.find((d) => d.id === difficulty)?.label ?? 'Orta'})`;
     }
     return 'Siyah Oyuncu';
-  }, [mode, humanColor, difficulty, profile.configured, profile.displayName]);
+  }, [mode, activeLesson.matchNumber, humanColor, difficulty, profile.configured, profile.displayName]);
 
   useEffect(() => {
     saveChessStats(stats);
@@ -182,7 +232,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
   useEffect(() => clearAiTimer, [clearAiTimer]);
 
   const resetForMode = useCallback(
-    (nextMode: ChessMode, nextPuzzleIndex = puzzleIndex) => {
+    (nextMode: ChessMode, nextPuzzleIndex = puzzleIndex, nextLessonIndex = lessonIndex) => {
       clearAiTimer();
       recordedOutcomeRef.current = false;
       setAiThinking(false);
@@ -192,21 +242,61 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
       setPuzzleHintText(null);
       setPuzzleFeedback(null);
       setSnapshots([]);
+      setLearnSnapshots([]);
+      setCoachFeedback(null);
+      setCoachNudge(null);
+      setLastAiNote(null);
       setManualFlip(false);
 
       if (nextMode === 'puzzle') {
         const puzzle = CHESS_PUZZLES[nextPuzzleIndex] ?? CHESS_PUZZLES[0];
         setGameState(parseFen(puzzle.fen));
+      } else if (nextMode === 'learn') {
+        const lesson = CHESS_LEARNING_MATCHES[nextLessonIndex] ?? CHESS_LEARNING_MATCHES[0];
+        setLearnPhase('guided');
+        setLearnStepIndex(0);
+        setGameState(parseFen(lesson.initialFen));
       } else {
         setGameState(createInitialState());
       }
     },
-    [clearAiTimer, puzzleIndex],
+    [clearAiTimer, puzzleIndex, lessonIndex],
   );
 
-  // Record AI match outcome once per game
+  const dismissLearnIntro = useCallback(() => {
+    setStats((prev) =>
+      prev.learnIntroDismissed && prev.tutorialSeen
+        ? prev
+        : { ...prev, learnIntroDismissed: true, tutorialSeen: true },
+    );
+  }, []);
+
+  const handleStartLearningMatch = useCallback(
+    (nextLessonIndex = 0) => {
+      dismissLearnIntro();
+      setTutorialOpen(false);
+      setMode('learn');
+      setLessonIndex(nextLessonIndex);
+      resetForMode('learn', puzzleIndex, nextLessonIndex);
+    },
+    [dismissLearnIntro, puzzleIndex, resetForMode],
+  );
+
+  // Record AI match outcome and learning match completion once per game
   useEffect(() => {
-    if (mode !== 'ai' || !isGameOverStatus(status) || recordedOutcomeRef.current) return;
+    if (!isGameOverStatus(status) || recordedOutcomeRef.current) return;
+
+    if (mode === 'learn') {
+      recordedOutcomeRef.current = true;
+      setStats((prev) =>
+        prev.completedLessonIds.includes(activeLesson.id)
+          ? prev
+          : { ...prev, completedLessonIds: [...prev.completedLessonIds, activeLesson.id] },
+      );
+      return;
+    }
+
+    if (mode !== 'ai') return;
     recordedOutcomeRef.current = true;
 
     setStats((prev) => {
@@ -233,33 +323,151 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
         streak: 0,
       };
     });
-  }, [mode, status, gameState.turn, humanColor]);
+  }, [mode, status, gameState.turn, humanColor, activeLesson.id]);
 
-  // AI move trigger
+  // AI move trigger (normal AI mode and learning mode free-play)
   useEffect(() => {
-    if (mode !== 'ai' || anyModalOpen || isGameOverStatus(status)) return;
-    if (gameState.turn !== aiColor) return;
+    const isNormalAiTurn = mode === 'ai' && gameState.turn === aiColor;
+    const isLearnFreeAiTurn =
+      mode === 'learn' &&
+      learnPhase === 'free-play' &&
+      gameState.turn !== activeLesson.playerColor;
+
+    if ((!isNormalAiTurn && !isLearnFreeAiTurn) || anyModalOpen || isGameOverStatus(status)) {
+      return;
+    }
 
     setAiThinking(true);
     clearAiTimer();
+    const delay = isLearnFreeAiTurn ? 300 : 260;
+
     aiTimerRef.current = window.setTimeout(() => {
-      const best = chooseBestMove(gameState, difficulty);
+      const best = isLearnFreeAiTurn
+        ? chooseLearningAiMove(gameState, activeLesson.aiLevel)
+        : chooseBestMove(gameState, difficulty);
       if (best) {
-        setSnapshots((prev) => [...prev, gameState]);
+        if (isLearnFreeAiTurn) {
+          setLearnSnapshots((prev) => [
+            ...prev,
+            { state: gameState, phase: learnPhase, stepIndex: learnStepIndex },
+          ]);
+        } else {
+          setSnapshots((prev) => [...prev, gameState]);
+        }
         setGameState((curr) => applyMove(curr, best));
         setHint(null);
       }
       setAiThinking(false);
-    }, 260);
+    }, delay);
 
     return clearAiTimer;
-  }, [mode, gameState, aiColor, difficulty, status, anyModalOpen, clearAiTimer]);
+  }, [
+    mode,
+    learnPhase,
+    learnStepIndex,
+    activeLesson.playerColor,
+    activeLesson.aiLevel,
+    gameState,
+    aiColor,
+    difficulty,
+    status,
+    anyModalOpen,
+    clearAiTimer,
+  ]);
 
   const executePlayerMove = useCallback(
     (move: ChessMove) => {
       setSelectedSquare(null);
       setPendingPromotion(null);
       setHint(null);
+
+      if (mode === 'ai' && !stats.learnIntroDismissed) {
+        dismissLearnIntro();
+      }
+
+      if (mode === 'learn') {
+        if (learnPhase === 'guided' && activeStep) {
+          const fromAlg = squareToAlgebraic(move.from);
+          const toAlg = squareToAlgebraic(move.to);
+          const matchesTarget =
+            fromAlg === activeStep.targetFrom &&
+            toAlg === activeStep.targetTo &&
+            (!activeStep.promotion || activeStep.promotion === move.promotion);
+
+          if (!matchesTarget) {
+            setCoachNudge(
+              `Bu da yasal bir hamle, ama bu adımda ${activeStep.conceptTitle} öğreniyoruz. Vurgulanan ${activeStep.targetFrom} → ${activeStep.targetTo} hamlesini dene!`,
+            );
+            return;
+          }
+
+          const prevState = gameState;
+          const prevStepIdx = learnStepIndex;
+          const afterPlayer = applyMove(prevState, move);
+          setCoachNudge(null);
+          setLastAiNote(null);
+          setLearnSnapshots((prev) => [
+            ...prev,
+            { state: prevState, phase: 'guided', stepIndex: prevStepIdx },
+          ]);
+          setGameState(afterPlayer);
+          setCoachFeedback({
+            grade: 'brilliant',
+            title: activeStep.conceptTitle,
+            message: activeStep.successText,
+          });
+
+          const nextStepIdx = prevStepIdx + 1;
+          const finishStep = () => {
+            if (nextStepIdx >= activeLesson.guidedSteps.length) {
+              setLearnPhase('free-play');
+              setLearnStepIndex(nextStepIdx);
+              setCoachFeedback({
+                grade: 'good',
+                title: 'Serbest Koçlu Maç Başladı!',
+                message: activeLesson.freePlayIntro,
+              });
+            } else {
+              setLearnStepIndex(nextStepIdx);
+            }
+          };
+
+          if (activeStep.aiReply) {
+            const replySpec = activeStep.aiReply;
+            setAiThinking(true);
+            clearAiTimer();
+            aiTimerRef.current = window.setTimeout(() => {
+              const replyMove = getMoveMatchingAlg(
+                afterPlayer,
+                replySpec.from,
+                replySpec.to,
+                replySpec.promotion,
+              );
+              if (replyMove) {
+                setGameState(applyMove(afterPlayer, replyMove));
+                setLastAiNote(replySpec.note);
+              }
+              finishStep();
+              setAiThinking(false);
+            }, 450);
+          } else {
+            finishStep();
+          }
+          return;
+        }
+
+        // Learning free-play phase: analyze move and advance
+        setCoachNudge(null);
+        setLastAiNote(null);
+        const feedback = analyzeLearningMove(gameState, move);
+        setCoachFeedback(feedback);
+        setLearnSnapshots((prev) => [
+          ...prev,
+          { state: gameState, phase: learnPhase, stepIndex: learnStepIndex },
+        ]);
+        setGameState(applyMove(gameState, move));
+        return;
+      }
 
       if (mode === 'puzzle') {
         const next = applyMove(gameState, move);
@@ -305,12 +513,23 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
       setSnapshots((prev) => [...prev, gameState]);
       setGameState(applyMove(gameState, move));
     },
-    [mode, gameState, activePuzzle],
+    [
+      mode,
+      stats.learnIntroDismissed,
+      dismissLearnIntro,
+      learnPhase,
+      activeStep,
+      gameState,
+      learnStepIndex,
+      activeLesson,
+      clearAiTimer,
+      activePuzzle,
+    ],
   );
 
   const handleSquareClick = (row: number, col: number) => {
     if (gameOver || aiThinking || pendingPromotion) return;
-    if (mode === 'ai' && gameState.turn !== humanColor) return;
+    if ((mode === 'ai' || mode === 'learn') && gameState.turn !== activePlayerColor) return;
 
     const matchingMoves = legalTargets.filter((m) => m.to.row === row && m.to.col === col);
     if (matchingMoves.length > 0 && selectedSquare) {
@@ -336,6 +555,9 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
         if (mode === 'puzzle' && !puzzleFeedback?.ok) {
           setPuzzleFeedback(null);
         }
+        if (mode === 'learn' && learnPhase === 'free-play' && coachFeedback?.suggestedMove) {
+          setCoachFeedback((prev) => (prev ? { ...prev, suggestedMove: undefined } : null));
+        }
       }
     } else {
       setSelectedSquare(null);
@@ -359,7 +581,40 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
   };
 
   const handleUndo = () => {
-    if (snapshots.length === 0 || aiThinking) return;
+    if (aiThinking) return;
+    if (mode === 'learn') {
+      if (learnSnapshots.length === 0) return;
+      clearAiTimer();
+      setSelectedSquare(null);
+      setPendingPromotion(null);
+      setHint(null);
+      setCoachNudge(null);
+      setLastAiNote(null);
+      setCoachFeedback(null);
+      recordedOutcomeRef.current = false;
+
+      if (
+        learnPhase === 'free-play' &&
+        learnSnapshots.length >= 2 &&
+        gameState.turn === activeLesson.playerColor
+      ) {
+        const prev = learnSnapshots[learnSnapshots.length - 2];
+        setLearnSnapshots((s) => s.slice(0, -2));
+        setGameState(prev.state);
+        setLearnPhase(prev.phase);
+        setLearnStepIndex(prev.stepIndex);
+        return;
+      }
+
+      const prev = learnSnapshots[learnSnapshots.length - 1];
+      setLearnSnapshots((s) => s.slice(0, -1));
+      setGameState(prev.state);
+      setLearnPhase(prev.phase);
+      setLearnStepIndex(prev.stepIndex);
+      return;
+    }
+
+    if (snapshots.length === 0) return;
     clearAiTimer();
     setSelectedSquare(null);
     setPendingPromotion(null);
@@ -379,8 +634,32 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
     setGameState(prev);
   };
 
+  const handleSkipGuidedSteps = () => {
+    clearAiTimer();
+    setAiThinking(false);
+    setCoachNudge(null);
+    setLearnPhase('free-play');
+    setLearnStepIndex(activeLesson.guidedSteps.length);
+    setCoachFeedback({
+      grade: 'good',
+      title: 'Serbest Koçlu Maç Başladı!',
+      message: activeLesson.freePlayIntro,
+    });
+  };
+
   const handleHint = () => {
     if (gameOver || aiThinking) return;
+    if (mode === 'learn' && learnPhase === 'guided' && activeStep) {
+      setHint({
+        move: {
+          from: algebraicToSquare(activeStep.targetFrom),
+          to: algebraicToSquare(activeStep.targetTo),
+          piece: { color: gameState.turn, type: 'p' },
+        },
+        reason: `${activeStep.targetFrom} → ${activeStep.targetTo}: ${activeStep.prompt}`,
+      });
+      return;
+    }
     if (mode === 'puzzle') {
       setPuzzleHintText(activePuzzle.hintText);
       const sol = activePuzzle.solution[0];
@@ -408,7 +687,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
 
   const handleRequestRestart = () => {
     if (gameState.moveHistory.length === 0) {
-      resetForMode(mode, puzzleIndex);
+      resetForMode(mode, puzzleIndex, lessonIndex);
       return;
     }
     setRestartOpen(true);
@@ -424,7 +703,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
   const handleNextPuzzle = () => {
     const nextIdx = (puzzleIndex + 1) % CHESS_PUZZLES.length;
     setPuzzleIndex(nextIdx);
-    resetForMode('puzzle', nextIdx);
+    resetForMode('puzzle', nextIdx, lessonIndex);
   };
 
   const statusText = useMemo(() => {
@@ -439,7 +718,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
     if (status === 'draw-50') return 'Beraberlik (50 hamle kuralı).';
     if (status === 'draw-repetition') return 'Beraberlik (3 kez konum tekrarı).';
     if (status === 'draw-insufficient') return 'Beraberlik (yetersiz materyal).';
-    if (aiThinking) return 'Yapay zekâ hamlesini düşünüyor...';
+    if (aiThinking) return mode === 'learn' ? 'Koç YZ yanıtlıyor...' : 'Yapay zekâ hamlesini düşünüyor...';
     const turnLabel = gameState.turn === 'w' ? 'Beyazın sırası' : 'Siyahın sırası';
     if (status === 'check') return `Şah! ${turnLabel}`;
     return turnLabel;
@@ -491,6 +770,8 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
                 <span className="badge badge-live">FIDE</span>
               </div>
               <p className="chess-subtitle">
+                {mode === 'learn' &&
+                  `${activeLesson.title} • ${learnPhase === 'guided' ? `Rehberli Adım ${Math.min(learnStepIndex + 1, activeLesson.guidedSteps.length)}/${activeLesson.guidedSteps.length}` : 'Serbest Koçlu Maç'}`}
                 {mode === 'ai' &&
                   `Yapay zekâya karşı (${DIFFICULTY_OPTIONS.find((d) => d.id === difficulty)?.label ?? 'Orta'})`}
                 {mode === 'local' && 'Aynı cihazda 2 oyuncu'}
@@ -543,6 +824,22 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
           {/* Mode Tabs */}
           <div className="c4-mode-tabs" role="tablist" aria-label="Satranç modları">
             <button
+              id="chess-mode-learn"
+              type="button"
+              role="tab"
+              aria-selected={mode === 'learn'}
+              className={`c4-mode-tab ${mode === 'learn' ? 'active' : ''}`}
+              onClick={() => {
+                setMode('learn');
+                resetForMode('learn', puzzleIndex, lessonIndex);
+              }}
+            >
+              <GraduationCap size={16} />
+              <span>
+                Öğrenme ({stats.completedLessonIds.length}/{CHESS_LEARNING_MATCHES.length})
+              </span>
+            </button>
+            <button
               id="chess-mode-ai"
               type="button"
               role="tab"
@@ -588,8 +885,77 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
             </button>
           </div>
 
+          {/* Non-blocking Entry Choice Banner */}
+          {mode === 'ai' && !stats.learnIntroDismissed && gameState.moveHistory.length === 0 && (
+            <section className="chess-entry-banner" aria-label="Başlangıç seçimi">
+              <div className="chess-entry-copy">
+                <div className="chess-entry-title">
+                  <Sparkles size={17} />
+                  <strong>Satranca Nasıl Başlamak İstersin?</strong>
+                </div>
+                <p>
+                  İstersen YZ’ye karşı 2 rehberli maçla hamleleri ve oyunu adım adım öğren, istersen
+                  doğrudan maça başla.
+                </p>
+              </div>
+              <div className="chess-entry-actions">
+                <button
+                  id="chess-start-learn-btn"
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleStartLearningMatch(0)}
+                >
+                  <GraduationCap size={15} />
+                  <span>Öğrenme Modu (2 Rehberli Maç)</span>
+                </button>
+                <button
+                  id="chess-start-direct-btn"
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={dismissLearnIntro}
+                >
+                  <Play size={14} />
+                  <span>Doğrudan Maça Başla</span>
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Control Strip */}
           <section className="chess-controls" aria-label="Oyun ayarları">
+            {mode === 'learn' && (
+              <div className="chess-learn-strip">
+                <div className="chess-control-group">
+                  <span className="chess-control-label">Eğitim Maçı:</span>
+                  <div className="chess-pill-row">
+                    {CHESS_LEARNING_MATCHES.map((lesson, idx) => {
+                      const done = stats.completedLessonIds.includes(lesson.id);
+                      return (
+                        <button
+                          key={lesson.id}
+                          id={`chess-lesson-btn-${lesson.matchNumber}`}
+                          type="button"
+                          className={`chess-mini-pill ${idx === lessonIndex ? 'active' : ''} ${done ? 'is-solved' : ''}`}
+                          onClick={() => {
+                            setLessonIndex(idx);
+                            resetForMode('learn', puzzleIndex, idx);
+                          }}
+                        >
+                          {done && <CheckCircle2 size={13} />}
+                          <span>{lesson.shortTitle}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <span className={`chess-phase-pill ${learnPhase === 'guided' ? 'is-guided' : 'is-free'}`}>
+                  {learnPhase === 'guided'
+                    ? `Rehberli Adım ${Math.min(learnStepIndex + 1, activeLesson.guidedSteps.length)}/${activeLesson.guidedSteps.length}`
+                    : 'Serbest Koçlu Maç'}
+                </span>
+              </div>
+            )}
+
             {mode === 'ai' && (
               <>
                 <div className="chess-control-group">
@@ -739,6 +1105,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
                 lastMove={gameState.lastMove}
                 checkedKingSquare={checkedKingSquare}
                 hintSquares={hint ? { from: hint.move.from, to: hint.move.to } : null}
+                coachSquares={coachSquares}
                 pendingPromotion={pendingPromotion}
                 disabled={gameOver || aiThinking}
                 onSquareClick={handleSquareClick}
@@ -777,6 +1144,103 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
 
             {/* Side Panel */}
             <aside className="chess-side-col">
+              {/* Coach Card (Learning Mode) */}
+              {mode === 'learn' && !gameOver && (
+                <section
+                  className={`chess-coach-card ${
+                    learnPhase === 'guided'
+                      ? 'is-guided'
+                      : coachFeedback
+                        ? `is-${coachFeedback.grade}`
+                        : 'is-good'
+                  }`}
+                  aria-label="Satranç koçu"
+                  aria-live="polite"
+                >
+                  <div className="chess-coach-header">
+                    <div className="chess-coach-title-row">
+                      {learnPhase === 'guided' ? (
+                        <GraduationCap size={16} />
+                      ) : coachFeedback?.grade === 'blunder' ||
+                        coachFeedback?.grade === 'inaccuracy' ? (
+                        <AlertTriangle size={16} />
+                      ) : (
+                        <Sparkles size={16} />
+                      )}
+                      <strong>
+                        {learnPhase === 'guided' && activeStep
+                          ? activeStep.conceptTitle
+                          : coachFeedback?.title ?? 'Canlı Satranç Koçu'}
+                      </strong>
+                    </div>
+                    {learnPhase === 'guided' && (
+                      <span className="chess-coach-progress">
+                        {Math.min(learnStepIndex + 1, activeLesson.guidedSteps.length)}/
+                        {activeLesson.guidedSteps.length}
+                      </span>
+                    )}
+                  </div>
+
+                  {learnPhase === 'guided' && activeStep ? (
+                    <>
+                      <div className="chess-piece-rule-pill">{activeStep.pieceRule}</div>
+                      <p className="chess-coach-msg">{activeStep.prompt}</p>
+                      <div className="chess-coach-target-hint">
+                        Hedef hamle: <strong>{activeStep.targetFrom}</strong> →{' '}
+                        <strong>{activeStep.targetTo}</strong>
+                      </div>
+                      {coachNudge && <p className="chess-coach-nudge">{coachNudge}</p>}
+                      {lastAiNote && !coachNudge && (
+                        <p className="chess-coach-ai-note">
+                          <Bot size={13} /> {lastAiNote}
+                        </p>
+                      )}
+                      <div className="chess-coach-actions">
+                        <button
+                          id="chess-skip-guided-btn"
+                          type="button"
+                          className="btn btn-soft btn-sm"
+                          disabled={aiThinking}
+                          onClick={handleSkipGuidedSteps}
+                        >
+                          <FastForward size={14} />
+                          <span>Adımları Atla → Serbest Maça Geç</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="chess-coach-msg">
+                        {coachFeedback?.message ?? activeLesson.freePlayIntro}
+                      </p>
+                      {coachFeedback?.tip && (
+                        <p className="chess-coach-tip">
+                          <Lightbulb size={13} /> {coachFeedback.tip}
+                        </p>
+                      )}
+                      {lastAiNote && (
+                        <p className="chess-coach-ai-note">
+                          <Bot size={13} /> {lastAiNote}
+                        </p>
+                      )}
+                      {coachFeedback?.canUndoRetry && learnSnapshots.length > 0 && !aiThinking && (
+                        <div className="chess-coach-actions">
+                          <button
+                            id="chess-coach-retry-btn"
+                            type="button"
+                            className="btn btn-soft btn-sm"
+                            onClick={handleUndo}
+                          >
+                            <Undo2 size={14} />
+                            <span>Geri Al ve Tekrar Dene</span>
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+
               {/* Status Card */}
               <div
                 className={`chess-status-card ${
@@ -812,6 +1276,19 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
                   </div>
                 )}
 
+                {mode === 'learn' && gameOver && (
+                  <div className="chess-learn-complete">
+                    <p className="chess-learn-complete-title">
+                      <CheckCircle2 size={16} /> {activeLesson.title} tamamlandı!
+                    </p>
+                    <ul className="chess-learn-tips">
+                      {activeLesson.completionTips.map((tip) => (
+                        <li key={tip}>{tip}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {gameOver && (
                   <div className="chess-end-actions">
                     {mode === 'puzzle' ? (
@@ -823,6 +1300,61 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
                         Sonraki Bulmaca
                         <ArrowRight size={15} />
                       </button>
+                    ) : mode === 'learn' ? (
+                      lessonIndex === 0 ? (
+                        <>
+                          <button
+                            id="chess-next-lesson-btn"
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleStartLearningMatch(1)}
+                          >
+                            Maç 2’ye Geç: Taktikler &amp; Mat
+                            <ArrowRight size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-soft btn-sm"
+                            onClick={() => resetForMode('learn', puzzleIndex, 0)}
+                          >
+                            <RotateCcw size={14} />
+                            Maç 1’i Tekrar Oyna
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-soft btn-sm"
+                            onClick={() => {
+                              setMode('ai');
+                              resetForMode('ai');
+                            }}
+                          >
+                            Doğrudan YZ Maçına Başla
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            id="chess-finish-learn-btn"
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setMode('ai');
+                              resetForMode('ai');
+                            }}
+                          >
+                            Gerçek YZ Maçına Başla
+                            <ArrowRight size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-soft btn-sm"
+                            onClick={() => resetForMode('learn', puzzleIndex, 1)}
+                          >
+                            <RotateCcw size={14} />
+                            Maç 2’yi Tekrar Oyna
+                          </button>
+                        </>
+                      )
                     ) : (
                       <button
                         type="button"
@@ -843,7 +1375,10 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
                   id="chess-undo-btn"
                   type="button"
                   className="btn btn-soft btn-sm"
-                  disabled={snapshots.length === 0 || aiThinking}
+                  disabled={
+                    (mode === 'learn' ? learnSnapshots.length === 0 : snapshots.length === 0) ||
+                    aiThinking
+                  }
                   onClick={handleUndo}
                 >
                   <Undo2 size={15} />
@@ -928,7 +1463,12 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
       </div>
 
       {/* Tutorial Modal */}
-      <ChessTutorialModal open={tutorialOpen} theme={stats.theme} onClose={handleCloseTutorial} />
+      <ChessTutorialModal
+        open={tutorialOpen}
+        theme={stats.theme}
+        onClose={handleCloseTutorial}
+        onStartLearningMode={() => handleStartLearningMatch(0)}
+      />
 
       {/* Rules Modal */}
       {infoOpen && (
@@ -1001,7 +1541,7 @@ export function ChessPage({ onExitToLibrary, onExitToHome }: ChessPageProps) {
                 className="btn btn-primary btn-sm"
                 onClick={() => {
                   setRestartOpen(false);
-                  resetForMode(mode, puzzleIndex);
+                  resetForMode(mode, puzzleIndex, lessonIndex);
                 }}
               >
                 Yeniden Başlat

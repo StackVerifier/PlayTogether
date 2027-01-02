@@ -55,7 +55,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     category: 'Strateji',
     tagline: 'Zekanı konuştur!',
     description:
-      'FIDE kurallarına tam uyumlu klasik satranç. 4 seviyeli yapay zekâ, aynı cihazda 2 oyuncu, rok/terfi/geçerken alma ve 8 taktik bulmaca.',
+      'FIDE kurallarına tam uyumlu klasik satranç. YZ’ye karşı 2 rehberli öğrenme maçı, 4 seviyeli yapay zekâ, aynı cihazda 2 oyuncu ve 8 taktik bulmaca.',
     players: '1–2 Oyuncu • YZ & Bulmaca',
     image: '/images/card_chess.jpg',
     icon: 'chess',

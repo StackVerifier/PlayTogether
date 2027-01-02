@@ -10,6 +10,7 @@ interface ChessTutorialModalProps {
   open: boolean;
   theme: ChessThemeId;
   onClose: () => void;
+  onStartLearningMode?: () => void;
 }
 
 const PIECE_GUIDE: Array<{ type: PieceType; value: string; note: string }> = [
@@ -23,7 +24,12 @@ const PIECE_GUIDE: Array<{ type: PieceType; value: string; note: string }> = [
 
 const TUTORIAL_PUZZLE = CHESS_PUZZLES[0];
 
-export function ChessTutorialModal({ open, theme, onClose }: ChessTutorialModalProps) {
+export function ChessTutorialModal({
+  open,
+  theme,
+  onClose,
+  onStartLearningMode,
+}: ChessTutorialModalProps) {
   const [step, setStep] = useState(0);
   const [practiceState, setPracticeState] = useState(() => parseFen(TUTORIAL_PUZZLE.fen));
   const [selected, setSelected] = useState<Square | null>(null);
@@ -109,6 +115,22 @@ export function ChessTutorialModal({ open, theme, onClose }: ChessTutorialModalP
             <p className="chess-tut-lead">
               Her taş farklı hareket eder. Taş değişimlerinde puan değerlerini bilmek büyük avantaj sağlar.
             </p>
+            {onStartLearningMode && (
+              <div className="chess-tut-learn-cta">
+                <p>
+                  Satrancı oynayarak öğrenmek ister misin? YZ’ye karşı 2 rehberli maç seni adım adım
+                  yönlendirir.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={onStartLearningMode}
+                >
+                  <GraduationCap size={15} />
+                  <span>YZ ile 2 Öğrenme Maçını Başlat</span>
+                </button>
+              </div>
+            )}
             <div className="chess-piece-guide-grid">
               {PIECE_GUIDE.map((item) => (
                 <div key={item.type} className="chess-piece-guide-item">
@@ -231,25 +253,37 @@ export function ChessTutorialModal({ open, theme, onClose }: ChessTutorialModalP
             Geri
           </button>
 
-          {step < 3 ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setStep((s) => Math.min(3, s + 1))}
-            >
-              İleri
-              <ChevronRight size={16} />
-            </button>
-          ) : (
-            <button
-              id="chess-tut-finish-btn"
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={onClose}
-            >
-              Oyuna Başla
-            </button>
-          )}
+          <div className="chess-tut-right-actions">
+            {onStartLearningMode && step > 0 && (
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                onClick={onStartLearningMode}
+              >
+                <GraduationCap size={15} />
+                Öğrenme Maçı
+              </button>
+            )}
+            {step < 3 ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setStep((s) => Math.min(3, s + 1))}
+              >
+                İleri
+                <ChevronRight size={16} />
+              </button>
+            ) : (
+              <button
+                id="chess-tut-finish-btn"
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onClose}
+              >
+                Oyuna Başla
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

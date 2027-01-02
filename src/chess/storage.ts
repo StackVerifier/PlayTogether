@@ -9,6 +9,8 @@ export const DEFAULT_CHESS_STATS: ChessStats = {
   streak: 0,
   bestStreak: 0,
   solvedPuzzleIds: [],
+  completedLessonIds: [],
+  learnIntroDismissed: false,
   theme: 'classic',
   tutorialSeen: false,
 };
@@ -33,6 +35,10 @@ export function loadChessStats(): ChessStats {
       solvedPuzzleIds: Array.isArray(parsed.solvedPuzzleIds)
         ? parsed.solvedPuzzleIds.filter((id): id is string => typeof id === 'string')
         : [],
+      completedLessonIds: Array.isArray(parsed.completedLessonIds)
+        ? parsed.completedLessonIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      learnIntroDismissed: Boolean(parsed.learnIntroDismissed),
       theme,
       tutorialSeen: Boolean(parsed.tutorialSeen),
     };

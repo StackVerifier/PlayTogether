@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { chooseBestMove, getBestMoveHint } from '../../chess/ai';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  analyzeLearningMove,
+  chooseBestMove,
+  chooseLearningAiMove,
+  getBestMoveHint,
+} from '../../chess/ai';
 import {
   algebraicToSquare,
   applyMove,
@@ -14,7 +19,9 @@ import {
   parseFen,
   squareToAlgebraic,
 } from '../../chess/engine';
+import { CHESS_LEARNING_MATCHES, getMoveMatchingAlg } from '../../chess/lessons';
 import { CHESS_PUZZLES } from '../../chess/puzzles';
+import { CHESS_STORAGE_KEY, loadChessStats } from '../../chess/storage';
 import type { ChessState, PromotionPiece } from '../../chess/types';
 
 function playAlg(
@@ -190,6 +197,117 @@ describe('Satranç FIDE engine, AI, and puzzles', () => {
           expect(after.lastMove?.isEnPassant).toBe(true);
           expect(isInCheck(after.board, 'b')).toBe(true);
         }
+      }
+    }
+  });
+
+  it('verifies every guided step and AI reply in both CHESS_LEARNING_MATCHES', () => {
+    expect(CHESS_LEARNING_MATCHES).toHaveLength(2);
+
+    for (const match of CHESS_LEARNING_MATCHES) {
+      let state = parseFen(match.initialFen);
+      expect(state.turn).toBe(match.playerColor);
+
+      for (const step of match.guidedSteps) {
+        const playerMove = getMoveMatchingAlg(state, step.targetFrom, step.targetTo, step.promotion);
+        expect(
+          playerMove,
+          `${match.id}/${step.id}: illegal player move ${step.targetFrom}->${step.targetTo}`,
+        ).not.toBeNull();
+        state = applyMove(state, playerMove!);
+
+        if (step.aiReply) {
+          const replyMove = getMoveMatchingAlg(
+            state,
+            step.aiReply.from,
+            step.aiReply.to,
+            step.aiReply.promotion,
+          );
+          expect(
+            replyMove,
+            `${match.id}/${step.id}: illegal AI reply ${step.aiReply.from}->${step.aiReply.to}`,
+          ).not.toBeNull();
+          state = applyMove(state, replyMove!);
+        }
+      }
+
+      expect(getGameStatus(state), `${match.id} should end guided phase in playing status`).toBe(
+        'playing',
+      );
+      expect(state.turn, `${match.id} should leave turn on playerColor`).toBe(match.playerColor);
+    }
+  });
+
+  it('chooseLearningAiMove produces legal moves for both coaching levels', () => {
+    const start = createInitialState();
+    for (const level of [1, 2] as const) {
+      const move = chooseLearningAiMove(start, level, () => 0.42);
+      expect(move).not.toBeNull();
+      const legal = getLegalMoves(start);
+      expect(
+        legal.some(
+          (m) =>
+            m.from.row === move!.from.row &&
+            m.from.col === move!.from.col &&
+            m.to.row === move!.to.row &&
+            m.to.col === move!.to.col,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it('analyzeLearningMove grades mate-in-1 as brilliant, hanging queen as blunder, and e2-e4 as good/brilliant', () => {
+    const matePos = parseFen('6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1');
+    const mateMove = getMoveMatchingAlg(matePos, 'd1', 'd8');
+    expect(mateMove).not.toBeNull();
+    const mateFeedback = analyzeLearningMove(matePos, mateMove!);
+    expect(mateFeedback.grade).toBe('brilliant');
+
+    // Blunder: moving White queen from d1 to d5 where Black rook on d8 captures it for free
+    const queenHangPos = parseFen('3rk3/8/8/8/8/8/8/3QK3 w - - 0 1');
+    const blunderMove = getMoveMatchingAlg(queenHangPos, 'd1', 'd5');
+    expect(blunderMove).not.toBeNull();
+    const blunderFeedback = analyzeLearningMove(queenHangPos, blunderMove!);
+    expect(blunderFeedback.grade).toBe('blunder');
+    expect(blunderFeedback.canUndoRetry).toBe(true);
+    expect(blunderFeedback.suggestedMove).toBeDefined();
+
+    // Solid opening move e2 -> e4
+    const opening = createInitialState();
+    const e4 = getMoveMatchingAlg(opening, 'e2', 'e4');
+    expect(e4).not.toBeNull();
+    const openingFeedback = analyzeLearningMove(opening, e4!);
+    expect(['good', 'brilliant']).toContain(openingFeedback.grade);
+  });
+
+  it('loadChessStats provides defaults for legacy localStorage payloads', () => {
+    const legacy = JSON.stringify({
+      wins: 3,
+      losses: 1,
+      draws: 0,
+      streak: 2,
+      bestStreak: 2,
+      solvedPuzzleIds: ['chess-p1'],
+      theme: 'pastel',
+      tutorialSeen: true,
+    });
+    const fakeStorage = {
+      getItem: vi.fn((key: string) => (key === CHESS_STORAGE_KEY ? legacy : null)),
+      setItem: vi.fn(),
+    };
+    const origWindow = globalThis.window;
+    vi.stubGlobal('window', { localStorage: fakeStorage });
+    try {
+      const loaded = loadChessStats();
+      expect(loaded.wins).toBe(3);
+      expect(loaded.theme).toBe('pastel');
+      expect(loaded.completedLessonIds).toEqual([]);
+      expect(loaded.learnIntroDismissed).toBe(false);
+    } finally {
+      if (origWindow === undefined) {
+        vi.unstubAllGlobals();
+      } else {
+        vi.stubGlobal('window', origWindow);
       }
     }
   });
