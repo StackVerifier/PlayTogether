@@ -52,6 +52,7 @@ import {
 } from '../../lib/roomApi';
 import { subscribeRoomStream } from '../../lib/roomStream';
 
+import { ScreenCountdownFrame } from '../common/ScreenCountdownFrame';
 import { PlayerProfileModal } from '../PlayerProfileModal';
 import { MiniChat } from '../rooms/MiniChat';
 import { GameBoard } from './GameBoard';
@@ -866,8 +867,27 @@ export function WordGamePage({
     );
   }
 
+  const turnCountdownActive = Boolean(
+    gameState &&
+      gameState.status === 'playing' &&
+      room.turnDurationSec > 0 &&
+      typeof room.turnStartedAt === 'number',
+  );
+  const turnEndsAtMs =
+    typeof room.turnStartedAt === 'number' && room.turnDurationSec > 0
+      ? room.turnStartedAt + room.turnDurationSec * 1000
+      : null;
+
   return (
     <main className="main-content word-game-shell">
+      <ScreenCountdownFrame
+        active={turnCountdownActive}
+        endsAtMs={turnEndsAtMs}
+        totalDurationMs={room.turnDurationSec * 1000}
+        serverOffsetMs={serverOffsetMs}
+        urgentThresholdSec={15}
+        emphasis={isMyTurn ? 'primary' : 'passive'}
+      />
       <div className="container">
         <div className="game-frame">
           {/* Header Bar */}

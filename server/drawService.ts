@@ -281,6 +281,14 @@ export function createDrawService(options: DrawServiceOptions = {}) {
       turnIndex: room.turnIndex,
       drawerUid: room.drawerUid,
       phaseEndsAt: room.phaseEndsAt,
+      phaseDurationMs:
+        room.phase === 'drawing'
+          ? room.settings.drawDurationSec * 1000
+          : room.phase === 'picking'
+            ? pickDurationMs
+            : room.phase === 'round-end'
+              ? roundEndDurationMs
+              : null,
       serverNow: Date.now(),
       wordHint,
       wordLength,

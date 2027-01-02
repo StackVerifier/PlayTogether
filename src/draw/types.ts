@@ -87,6 +87,7 @@ export interface DrawRoomView {
   turnIndex: number;
   drawerUid: string | null;
   phaseEndsAt: number | null;
+  phaseDurationMs?: number | null;
   serverNow: number;
   wordHint: string | null;
   wordLength: number;

@@ -55,6 +55,7 @@ import {
 import { pickSinglePrompt } from '../../draw/words';
 import { useVisualViewport } from '../../hooks/useVisualViewport';
 import { useAuth } from '../../lib/authContext';
+import { ScreenCountdownFrame } from '../common/ScreenCountdownFrame';
 import {
   createDrawRoomApi,
   getDrawSnapshotApi,
@@ -622,11 +623,35 @@ export function DrawGamePage({
       return room.wordHint ?? '';
     })();
 
+    const frameActive = Boolean(
+      room.phaseEndsAt &&
+        (room.phase === 'drawing' || room.phase === 'picking' || room.phase === 'round-end'),
+    );
+    const frameDurationMs =
+      room.phaseDurationMs ??
+      (room.phase === 'drawing'
+        ? room.settings.drawDurationSec * 1000
+        : room.phase === 'picking'
+          ? 12_000
+          : room.phase === 'round-end'
+            ? 5_500
+            : 0);
+
     return (
       <div
         className={`draw-immersive-shell ${viewport.keyboardOpen ? 'is-kb-open' : ''}`}
         style={immersiveStyle}
       >
+        <ScreenCountdownFrame
+          active={frameActive}
+          endsAtMs={room.phaseEndsAt}
+          totalDurationMs={frameDurationMs}
+          serverOffsetMs={serverOffsetMs}
+          viewportTop={viewport.offsetTop}
+          viewportHeight={viewport.viewportHeight}
+          urgentThresholdSec={room.phase === 'drawing' ? 10 : 4}
+          emphasis={room.phase === 'round-end' ? 'passive' : 'primary'}
+        />
         {/* Top Compact 2-Row HUD Bar (never truncates word hint on mobile) */}
         <header className="draw-hud-bar">
           <div className="draw-hud-row-top">

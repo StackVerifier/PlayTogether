@@ -1,0 +1,107 @@
+/* Full-screen non-blocking countdown frame for Web & Mobile */
+.screen-countdown-frame {
+  --countdown-color: #2c7d6a;
+  --countdown-glow: rgba(44, 125, 106, 0.2);
+  --countdown-vignette-opacity: 0;
+  --countdown-stroke: 6px;
+
+  position: fixed;
+  left: 0;
+  width: 100%;
+  z-index: 95;
+  pointer-events: none !important;
+  user-select: none;
+  touch-action: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  opacity: 0.94;
+  transition: opacity 0.25s ease;
+}
+
+.screen-countdown-frame * {
+  pointer-events: none !important;
+}
+
+.screen-countdown-frame.is-passive {
+  opacity: 0.68;
+}
+
+.screen-countdown-frame.is-calm {
+  --countdown-color: #2c7d6a;
+  --countdown-glow: rgba(44, 125, 106, 0.18);
+  --countdown-vignette-opacity: 0;
+}
+
+.screen-countdown-frame.is-warning {
+  --countdown-color: #c4842c;
+  --countdown-glow: rgba(196, 132, 44, 0.26);
+  --countdown-vignette-opacity: 0.45;
+}
+
+.screen-countdown-frame.is-urgent {
+  --countdown-color: #be4e5d;
+  --countdown-glow: rgba(190, 78, 93, 0.36);
+  --countdown-vignette-opacity: 0.9;
+  animation: screenCountdownUrgent 1.15s ease-in-out infinite;
+}
+
+.screen-countdown-frame.is-passive.is-urgent {
+  --countdown-vignette-opacity: 0.5;
+}
+
+.screen-countdown-vignette {
+  position: absolute;
+  inset: 0;
+  opacity: var(--countdown-vignette-opacity);
+  box-shadow: inset 0 0 28px 6px var(--countdown-glow);
+  transition: opacity 0.3s ease, box-shadow 0.3s ease;
+}
+
+.screen-countdown-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.screen-countdown-track {
+  fill: none;
+  stroke: rgba(31, 41, 55, 0.08);
+  stroke-width: var(--countdown-stroke);
+}
+
+.screen-countdown-progress {
+  fill: none;
+  stroke: var(--countdown-color);
+  stroke-width: var(--countdown-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 4px var(--countdown-glow));
+  transition: stroke 0.3s ease, filter 0.3s ease;
+  will-change: stroke-dashoffset;
+}
+
+@media (max-width: 767px) {
+  .screen-countdown-frame {
+    --countdown-stroke: 5px;
+  }
+
+  .screen-countdown-vignette {
+    box-shadow: inset 0 0 18px 3px var(--countdown-glow);
+  }
+}
+
+@keyframes screenCountdownUrgent {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-countdown-frame.is-urgent {
+    animation: none;
+  }
+}

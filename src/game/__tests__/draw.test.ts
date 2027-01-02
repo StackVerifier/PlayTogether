@@ -214,6 +214,7 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
     // Start game: drawer (host) receives 3 word choices, guessers do not
     const startedHost = service.startGame(host, room.roomId);
     expect(startedHost.phase).toBe('picking');
+    expect(startedHost.phaseDurationMs).toBe(5_000);
     expect(startedHost.wordChoices).toHaveLength(3);
     const p2ViewPicking = service.getSnapshot(p2, room.roomId).room;
     expect(p2ViewPicking.wordChoices).toBeNull();
@@ -224,6 +225,7 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
     // Pick word -> enters drawing phase
     const drawingHost = service.pickWord(host, room.roomId, 0);
     expect(drawingHost.phase).toBe('drawing');
+    expect(drawingHost.phaseDurationMs).toBe(60_000);
     expect(drawingHost.secretWord).toBe(chosenWord);
     expect(service.getSnapshot(p2, room.roomId).room.secretWord).toBeNull();
 
