@@ -4,6 +4,7 @@ import {
   calculateDrawerIncrement,
   calculateGuesserPoints,
   getAutoTargetScore,
+  sanitizeMaxPlayers,
   sanitizeTargetScore,
 } from '../src/draw/scoring';
 import {
@@ -586,7 +587,7 @@ export function createDrawService(options: DrawServiceOptions = {}) {
       const language = body.language === 'en' ? 'en' : 'tr';
       const category: DrawCategory =
         body.category && VALID_CATEGORIES.has(body.category) ? body.category : 'mixed';
-      const maxPlayers = Math.max(2, Math.min(8, Math.round(Number(body.maxPlayers) || 6)));
+      const maxPlayers = sanitizeMaxPlayers(body.maxPlayers);
       const roundsTotal = Math.max(1, Math.min(20, Math.round(Number(body.roundsTotal) || 12)));
       const targetScore = sanitizeTargetScore(body.targetScore);
       const effectiveTargetScore = targetScore ?? getAutoTargetScore(2);

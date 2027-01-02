@@ -12,6 +12,7 @@ import {
   calculateGuesserPoints,
   getAutoTargetScore,
   getScoreScale,
+  sanitizeMaxPlayers,
   sanitizeTargetScore,
 } from '../../draw/scoring';
 import type { DrawOp } from '../../draw/types';
@@ -320,5 +321,69 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
     } finally {
       fast.destroyAllTimers();
     }
+  });
+
+  it('supports up to 30 players with sanitized maxPlayers, monotonic auto target scores, and exact drawer cap', () => {
+    expect(sanitizeMaxPlayers(undefined)).toBe(6);
+    expect(sanitizeMaxPlayers('')).toBe(6);
+    expect(sanitizeMaxPlayers('bad')).toBe(6);
+    expect(sanitizeMaxPlayers(1)).toBe(2);
+    expect(sanitizeMaxPlayers(2)).toBe(2);
+    expect(sanitizeMaxPlayers(30)).toBe(30);
+    expect(sanitizeMaxPlayers(99)).toBe(30);
+
+    expect(getAutoTargetScore(8)).toBe(200);
+    expect(getAutoTargetScore(12)).toBe(260);
+    expect(getAutoTargetScore(20)).toBe(340);
+    expect(getAutoTargetScore(30)).toBe(420);
+
+    // Strictly monotonic non-decreasing across 2..30
+    for (let n = 3; n <= 30; n += 1) {
+      expect(getAutoTargetScore(n)).toBeGreaterThanOrEqual(getAutoTargetScore(n - 1));
+    }
+
+    // In a 30-player room (29 guessers), cumulative drawer points must equal maxDrawerPoints exactly
+    for (const targetScore of [420, 130]) {
+      let total = 0;
+      for (let k = 1; k <= 29; k += 1) {
+        const inc = calculateDrawerIncrement({
+          guessedCount: k,
+          totalGuessers: 29,
+          targetScore,
+          playerCount: 30,
+        });
+        if (k === 1) expect(inc).toBeGreaterThanOrEqual(1);
+        expect(inc).toBeGreaterThanOrEqual(0);
+        total += inc;
+      }
+      expect(total).toBe(getScoreScale(targetScore, 30).maxDrawerPoints);
+    }
+  });
+
+  it('allows 30 players to join a room, scales auto target to 420, and rejects the 31st player', () => {
+    const { room } = service.createRoom(host, {
+      visibility: 'public',
+      language: 'tr',
+      maxPlayers: 30,
+    });
+    expect(room.settings.maxPlayers).toBe(30);
+    expect(room.effectiveTargetScore).toBe(100);
+
+    for (let i = 2; i <= 30; i += 1) {
+      const joined = service.joinRoom(
+        { uid: `u_p${i}`, displayName: `Oyuncu ${i}` },
+        room.roomId,
+        {},
+      );
+      expect(joined.room.players).toHaveLength(i);
+    }
+
+    const fullSnap = service.getSnapshot(host, room.roomId).room;
+    expect(fullSnap.players).toHaveLength(30);
+    expect(fullSnap.effectiveTargetScore).toBe(420);
+
+    expect(() =>
+      service.joinRoom({ uid: 'u_p31', displayName: 'Oyuncu 31' }, room.roomId, {}),
+    ).toThrowError(/dolu/i);
   });
 });

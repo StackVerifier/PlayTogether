@@ -32,10 +32,14 @@ import {
   type FormEvent,
 } from 'react';
 import {
+  DRAW_MAX_PLAYERS,
+  DRAW_MAX_PLAYERS_PRESETS,
+  DRAW_MIN_PLAYERS,
   getAutoTargetScore,
   getScoreScale,
   MAX_TARGET_SCORE,
   MIN_TARGET_SCORE,
+  sanitizeMaxPlayers,
   sanitizeTargetScore,
   TARGET_SCORE_PRESETS,
 } from '../../draw/scoring';
@@ -363,7 +367,7 @@ export function DrawGamePage({
           visibility,
           language,
           category,
-          maxPlayers,
+          maxPlayers: sanitizeMaxPlayers(maxPlayers),
           targetScore: resolvedCustomTarget,
           drawDurationSec,
           customWords: customWordsInput.trim() || undefined,
@@ -1270,18 +1274,28 @@ export function DrawGamePage({
                 </div>
 
                 <div className="draw-two-col">
-                  <label className="draw-field">
-                    <span>Maks. Oyuncu</span>
-                    <select
-                      className="draw-input"
-                      value={maxPlayers}
-                      onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                    >
-                      {[2, 4, 6, 8].map((n) => (
-                        <option key={n} value={n}>{n} kişi</option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="draw-field">
+                    <span>Maks. Oyuncu ({DRAW_MIN_PLAYERS}–{DRAW_MAX_PLAYERS})</span>
+                    <div className="draw-max-players-row">
+                      <input
+                        id="draw-max-players-input"
+                        type="number"
+                        inputMode="numeric"
+                        min={DRAW_MIN_PLAYERS}
+                        max={DRAW_MAX_PLAYERS}
+                        className="draw-input"
+                        value={maxPlayers}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setMaxPlayers(DRAW_MIN_PLAYERS);
+                            return;
+                          }
+                          setMaxPlayers(sanitizeMaxPlayers(raw));
+                        }}
+                      />
+                    </div>
+                  </div>
                   <label className="draw-field">
                     <span>Çizim Süresi</span>
                     <select
@@ -1294,6 +1308,20 @@ export function DrawGamePage({
                       ))}
                     </select>
                   </label>
+                </div>
+
+                <div className="draw-seg-row" aria-label="Hızlı oyuncu sayısı seçimi">
+                  {DRAW_MAX_PLAYERS_PRESETS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      id={`draw-max-players-preset-${n}`}
+                      className={`chess-mini-pill ${maxPlayers === n ? 'active' : ''}`}
+                      onClick={() => setMaxPlayers(n)}
+                    >
+                      {n} kişi
+                    </button>
+                  ))}
                 </div>
 
                 {/* Target Score Selector with Auto-Scaling Preview */}
@@ -1348,15 +1376,16 @@ export function DrawGamePage({
 
                   <div className="draw-target-preview">
                     {(() => {
+                      const safeCount = sanitizeMaxPlayers(maxPlayers);
                       const previewTarget =
                         targetScoreMode === 'custom'
-                          ? (sanitizeTargetScore(customTargetScoreInput) ?? getAutoTargetScore(maxPlayers))
-                          : getAutoTargetScore(maxPlayers);
-                      const previewScale = getScoreScale(previewTarget, maxPlayers);
+                          ? (sanitizeTargetScore(customTargetScoreInput) ?? getAutoTargetScore(safeCount))
+                          : getAutoTargetScore(safeCount);
+                      const previewScale = getScoreScale(previewTarget, safeCount);
                       if (targetScoreMode === 'auto') {
-                        return `Otomatik hedef: 2 kişi → ${getAutoTargetScore(2)}p • 4 kişi → ${getAutoTargetScore(4)}p • 6 kişi → ${getAutoTargetScore(6)}p (tahmini ~${previewScale.estimatedTurnsMin}–${previewScale.estimatedTurnsMax} tur)`;
+                        return `${safeCount} kişi için otomatik hedef: ${previewTarget}p (tahmin +${previewScale.minGuesserPoints}–${previewScale.maxGuesserPoints}p, çizer maks +${previewScale.maxDrawerPoints}p, ~${previewScale.estimatedTurnsMin}–${previewScale.estimatedTurnsMax} tur). Örnekler: 2 kişi → ${getAutoTargetScore(2)}p • 12 kişi → ${getAutoTargetScore(12)}p • 30 kişi → ${getAutoTargetScore(30)}p`;
                       }
-                      return `${previewTarget} puan hedefi: Tahmin başına +${previewScale.minGuesserPoints}–${previewScale.maxGuesserPoints}p, çizer maks +${previewScale.maxDrawerPoints}p (tahmini ~${previewScale.estimatedTurnsMin}–${previewScale.estimatedTurnsMax} tur)`;
+                      return `${previewTarget} puan hedefi (${safeCount} kişi): Tahmin başına +${previewScale.minGuesserPoints}–${previewScale.maxGuesserPoints}p, çizer maks +${previewScale.maxDrawerPoints}p (tahmini ~${previewScale.estimatedTurnsMin}–${previewScale.estimatedTurnsMax} tur)`;
                     })()}
                   </div>
                 </div>

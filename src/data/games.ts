@@ -41,7 +41,7 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     tagline: 'Çiz, tahmin et, yarış!',
     description:
       'Gartic tarzı gerçek zamanlı çizim oyunu. Türkçe karakter toleranslı tahmin, kova/geri al araçları, özel kelime paketi ve tek ekran mobil deneyim.',
-    players: '2–8 Oyuncu • Canlı & Pratik',
+    players: '2–30 Oyuncu • Canlı & Pratik',
     languages: 'Türkçe & English',
     image: '/images/card_draw.jpg',
     icon: 'draw',
