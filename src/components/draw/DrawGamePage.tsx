@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Send,
   Shuffle,
+  Target,
   Trophy,
   UserMinus,
   Users,
@@ -30,6 +31,14 @@ import {
   type CSSProperties,
   type FormEvent,
 } from 'react';
+import {
+  getAutoTargetScore,
+  getScoreScale,
+  MAX_TARGET_SCORE,
+  MIN_TARGET_SCORE,
+  sanitizeTargetScore,
+  TARGET_SCORE_PRESETS,
+} from '../../draw/scoring';
 import {
   DRAW_BRUSH_SIZES,
   DRAW_CATEGORY_LABELS,
@@ -107,7 +116,8 @@ export function DrawGamePage({
   const [language, setLanguage] = useState<'tr' | 'en'>('tr');
   const [category, setCategory] = useState<DrawCategory>('mixed');
   const [maxPlayers, setMaxPlayers] = useState(6);
-  const [roundsTotal, setRoundsTotal] = useState(3);
+  const [targetScoreMode, setTargetScoreMode] = useState<'auto' | 'custom'>('auto');
+  const [customTargetScoreInput, setCustomTargetScoreInput] = useState('130');
   const [drawDurationSec, setDrawDurationSec] = useState(75);
   const [customWordsInput, setCustomWordsInput] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -344,13 +354,16 @@ export function DrawGamePage({
         });
         if (!identity) return;
 
+        const resolvedCustomTarget =
+          targetScoreMode === 'custom' ? sanitizeTargetScore(customTargetScoreInput) : null;
+
         const res = await createDrawRoomApi({
           title: roomTitle.trim() || undefined,
           visibility,
           language,
           category,
           maxPlayers,
-          roundsTotal,
+          targetScore: resolvedCustomTarget,
           drawDurationSec,
           customWords: customWordsInput.trim() || undefined,
           displayName: activeProfile.displayName,
@@ -370,13 +383,14 @@ export function DrawGamePage({
     },
     [
       category,
+      customTargetScoreInput,
       customWordsInput,
       drawDurationSec,
       ensureSignedIn,
       language,
       maxPlayers,
       roomTitle,
-      roundsTotal,
+      targetScoreMode,
       visibility,
     ],
   );
@@ -591,7 +605,11 @@ export function DrawGamePage({
   if (room) {
     const immersiveStyle = {
       '--draw-vv-height': `${viewport.viewportHeight}px`,
+      '--draw-vv-top': `${viewport.offsetTop}px`,
     } as CSSProperties;
+
+    const scoreScale = getScoreScale(room.effectiveTargetScore, Math.max(2, room.players.length));
+    const myScore = myPlayer?.score ?? 0;
 
     const headerWordLabel = (() => {
       if (room.phase === 'lobby') return 'Oyuncular bekleniyor';
@@ -609,59 +627,76 @@ export function DrawGamePage({
         className={`draw-immersive-shell ${viewport.keyboardOpen ? 'is-kb-open' : ''}`}
         style={immersiveStyle}
       >
-        {/* Top Compact HUD Bar */}
+        {/* Top Compact 2-Row HUD Bar (never truncates word hint on mobile) */}
         <header className="draw-hud-bar">
-          <div className="draw-hud-left">
-            <span className={`draw-timer-pill ${(timeLeftSec ?? 99) <= 10 ? 'is-urgent' : ''}`}>
-              <Clock size={14} />
-              <span>{timeLeftSec !== null ? `${timeLeftSec}s` : `T${room.roundNumber}/${room.settings.roundsTotal}`}</span>
-            </span>
-            <button
-              type="button"
-              className="draw-hud-players-btn"
-              onClick={() => setPlayersSheetOpen(true)}
-              aria-label="Oyuncular ve skor tablosu"
-            >
-              <Users size={14} />
-              <span>{room.players.length}</span>
-            </button>
+          <div className="draw-hud-row-top">
+            <div className="draw-hud-left">
+              <span className={`draw-timer-pill ${(timeLeftSec ?? 99) <= 10 ? 'is-urgent' : ''}`}>
+                <Clock size={13} />
+                <span>{timeLeftSec !== null ? `${timeLeftSec}s` : `T${room.roundNumber}`}</span>
+              </span>
+              <span
+                className="draw-target-pill"
+                title={
+                  room.targetScoreMode === 'auto'
+                    ? 'Kişi sayısına göre otomatik hedef puan'
+                    : 'Özel hedef puan'
+                }
+              >
+                <Target size={13} />
+                <span>
+                  {myScore}/{room.effectiveTargetScore}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="draw-hud-players-btn"
+                onClick={() => setPlayersSheetOpen(true)}
+                aria-label="Oyuncular ve skor tablosu"
+              >
+                <Users size={13} />
+                <span>{room.players.length}</span>
+              </button>
+            </div>
+
+            <div className="draw-hud-right">
+              <button
+                type="button"
+                className="draw-hud-icon-btn"
+                onClick={handleCopyInvite}
+                aria-label="Davet linkini kopyala"
+              >
+                {copiedInvite ? <Check size={15} color="#1E5B4C" /> : <Copy size={15} />}
+              </button>
+              <button
+                type="button"
+                className="draw-hud-icon-btn"
+                onClick={() => setTutorialOpen(true)}
+                aria-label="Nasıl oynanır?"
+              >
+                <GraduationCap size={15} />
+              </button>
+              <button
+                id="draw-room-exit-btn"
+                type="button"
+                className="draw-hud-icon-btn is-danger"
+                onClick={() => setExitModalOpen(true)}
+                aria-label="Odadan çık"
+              >
+                <LogOut size={15} />
+              </button>
+            </div>
           </div>
 
-          <div className="draw-hud-word" aria-live="polite">
-            <span className={`draw-word-text ${!isDrawer && room.phase === 'drawing' && !myPlayer?.hasGuessed ? 'is-masked' : ''}`}>
+          <div className="draw-hud-row-word" aria-live="polite">
+            <span
+              className={`draw-word-text ${!isDrawer && room.phase === 'drawing' && !myPlayer?.hasGuessed ? 'is-masked' : ''}`}
+            >
               {headerWordLabel}
             </span>
             {room.phase === 'drawing' && !isDrawer && !myPlayer?.hasGuessed && room.wordLength > 0 && (
               <span className="draw-word-len">({room.wordLength})</span>
             )}
-          </div>
-
-          <div className="draw-hud-right">
-            <button
-              type="button"
-              className="draw-hud-icon-btn"
-              onClick={handleCopyInvite}
-              aria-label="Davet linkini kopyala"
-            >
-              {copiedInvite ? <Check size={16} color="#1E5B4C" /> : <Copy size={16} />}
-            </button>
-            <button
-              type="button"
-              className="draw-hud-icon-btn"
-              onClick={() => setTutorialOpen(true)}
-              aria-label="Nasıl oynanır?"
-            >
-              <GraduationCap size={16} />
-            </button>
-            <button
-              id="draw-room-exit-btn"
-              type="button"
-              className="draw-hud-icon-btn is-danger"
-              onClick={() => setExitModalOpen(true)}
-              aria-label="Odadan çık"
-            >
-              <LogOut size={16} />
-            </button>
           </div>
         </header>
 
@@ -677,12 +712,18 @@ export function DrawGamePage({
             <div className="draw-col-head">
               <strong>{room.title}</strong>
               <span className="badge badge-live">
-                Tur {room.roundNumber}/{room.settings.roundsTotal}
+                🎯 {room.effectiveTargetScore}p
               </span>
+            </div>
+            <div className="draw-scale-summary">
+              {room.targetScoreMode === 'auto' ? 'Otomatik hedef' : 'Özel hedef'} • Tahmin +
+              {scoreScale.minGuesserPoints}–{scoreScale.maxGuesserPoints}p • Çizer maks +
+              {scoreScale.maxDrawerPoints}p
             </div>
             <ul className="draw-player-list">
               {sortedPlayers.map((p, idx) => {
                 const isActiveDrawer = room.drawerUid === p.uid && (room.phase === 'picking' || room.phase === 'drawing');
+                const pct = Math.min(100, Math.round((p.score / Math.max(1, room.effectiveTargetScore)) * 100));
                 return (
                   <li
                     key={p.uid}
@@ -698,9 +739,12 @@ export function DrawGamePage({
                         {p.uid === myUid ? ' (Sen)' : ''}
                       </span>
                       <span className="draw-player-sub">
-                        {p.score} puan
+                        {p.score}/{room.effectiveTargetScore} p
                         {isActiveDrawer ? ' • ✏️ Çiziyor' : p.hasGuessed ? ' • ✅ Bildi' : ''}
                       </span>
+                      <div className="draw-player-progress" aria-hidden="true">
+                        <div className="draw-player-progress-fill" style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
                     {p.uid !== myUid && (
                       <div className="draw-player-actions">
@@ -738,7 +782,7 @@ export function DrawGamePage({
           </aside>
 
           {/* Center Column: Canvas + Overlays + Role Toolbar */}
-          <main className="draw-stage-col">
+          <main className={`draw-stage-col ${canDrawInRoom ? 'is-drawing-stage' : ''}`}>
             <div className="draw-canvas-stage">
               <DrawCanvas
                 ref={canvasRef}
@@ -761,6 +805,14 @@ export function DrawGamePage({
                       {room.players.length}/{room.settings.maxPlayers} oyuncu hazır •{' '}
                       {room.visibility === 'private' ? 'Özel Davet Linkli' : 'Herkese Açık'}
                     </p>
+                    <div className="draw-target-info-chip">
+                      <Target size={14} />
+                      <span>
+                        Hedef: <strong>{room.effectiveTargetScore} puan</strong>{' '}
+                        ({room.targetScoreMode === 'auto' ? 'Otomatik' : 'Özel'}) • Tahmin +
+                        {scoreScale.minGuesserPoints}–{scoreScale.maxGuesserPoints}p
+                      </span>
+                    </div>
                     <div className="draw-overlay-actions">
                       <button type="button" className="btn btn-soft btn-sm" onClick={handleCopyInvite}>
                         {copiedInvite ? <Check size={15} /> : <Copy size={15} />}
@@ -955,6 +1007,13 @@ export function DrawGamePage({
                   }
                   value={guessInput}
                   onChange={(e) => setGuessInput(e.target.value)}
+                  onFocus={() => {
+                    window.setTimeout(() => window.scrollTo(0, 0), 60);
+                    window.setTimeout(() => window.scrollTo(0, 0), 250);
+                  }}
+                  onBlur={() => {
+                    window.setTimeout(() => window.scrollTo(0, 0), 80);
+                  }}
                   maxLength={80}
                   autoComplete="off"
                   autoCorrect="off"
@@ -978,35 +1037,49 @@ export function DrawGamePage({
           <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Oyuncular">
             <div className="modal-card draw-sheet-card">
               <div className="modal-header">
-                <h2 className="modal-title">Oyuncular ({room.players.length}/{room.settings.maxPlayers})</h2>
+                <h2 className="modal-title">
+                  Oyuncular ({room.players.length}/{room.settings.maxPlayers})
+                </h2>
                 <button type="button" className="modal-close-btn" onClick={() => setPlayersSheetOpen(false)}>
                   <X size={18} />
                 </button>
               </div>
+              <div className="draw-scale-summary" style={{ marginBottom: 8 }}>
+                Hedef: <strong>{room.effectiveTargetScore}p</strong> (
+                {room.targetScoreMode === 'auto' ? 'Otomatik' : 'Özel'}) • Tahmin +
+                {scoreScale.minGuesserPoints}–{scoreScale.maxGuesserPoints}p • Çizer maks +
+                {scoreScale.maxDrawerPoints}p
+              </div>
               <ul className="draw-player-list">
-                {sortedPlayers.map((p, idx) => (
-                  <li key={p.uid} className="draw-player-row">
-                    <span className="draw-player-rank">{idx + 1}</span>
-                    <span className="draw-player-avatar" style={{ backgroundColor: p.color }}>
-                      {p.avatar}
-                    </span>
-                    <div className="draw-player-info">
-                      <span className="draw-player-name">{p.displayName}</span>
-                      <span className="draw-player-sub">
-                        {p.score} puan {p.hasGuessed ? '• ✅ Bildi' : ''}
+                {sortedPlayers.map((p, idx) => {
+                  const pct = Math.min(100, Math.round((p.score / Math.max(1, room.effectiveTargetScore)) * 100));
+                  return (
+                    <li key={p.uid} className="draw-player-row">
+                      <span className="draw-player-rank">{idx + 1}</span>
+                      <span className="draw-player-avatar" style={{ backgroundColor: p.color }}>
+                        {p.avatar}
                       </span>
-                    </div>
-                    {isHost && p.uid !== myUid && (
-                      <button
-                        type="button"
-                        className="draw-mini-icon-btn is-danger"
-                        onClick={() => void kickDrawPlayerApi(room.roomId, p.uid)}
-                      >
-                        <UserMinus size={14} />
-                      </button>
-                    )}
-                  </li>
-                ))}
+                      <div className="draw-player-info">
+                        <span className="draw-player-name">{p.displayName}</span>
+                        <span className="draw-player-sub">
+                          {p.score}/{room.effectiveTargetScore} p {p.hasGuessed ? '• ✅ Bildi' : ''}
+                        </span>
+                        <div className="draw-player-progress" aria-hidden="true">
+                          <div className="draw-player-progress-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                      {isHost && p.uid !== myUid && (
+                        <button
+                          type="button"
+                          className="draw-mini-icon-btn is-danger"
+                          onClick={() => void kickDrawPlayerApi(room.roomId, p.uid)}
+                        >
+                          <UserMinus size={14} />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
               <div className="modal-actions">
                 <button type="button" className="btn btn-soft btn-sm" onClick={handleCopyInvite}>
@@ -1171,9 +1244,9 @@ export function DrawGamePage({
                   </label>
                 </div>
 
-                <div className="draw-three-col">
+                <div className="draw-two-col">
                   <label className="draw-field">
-                    <span>Oyuncu</span>
+                    <span>Maks. Oyuncu</span>
                     <select
                       className="draw-input"
                       value={maxPlayers}
@@ -1185,19 +1258,7 @@ export function DrawGamePage({
                     </select>
                   </label>
                   <label className="draw-field">
-                    <span>Tur</span>
-                    <select
-                      className="draw-input"
-                      value={roundsTotal}
-                      onChange={(e) => setRoundsTotal(Number(e.target.value))}
-                    >
-                      {[2, 3, 4, 5].map((n) => (
-                        <option key={n} value={n}>{n} tur</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="draw-field">
-                    <span>Süre</span>
+                    <span>Çizim Süresi</span>
                     <select
                       className="draw-input"
                       value={drawDurationSec}
@@ -1208,6 +1269,71 @@ export function DrawGamePage({
                       ))}
                     </select>
                   </label>
+                </div>
+
+                {/* Target Score Selector with Auto-Scaling Preview */}
+                <div className="draw-field">
+                  <span>Hedef Puan (Kazanma Sınırı)</span>
+                  <div className="draw-seg-row">
+                    <button
+                      type="button"
+                      id="draw-target-auto-btn"
+                      className={`chess-mini-pill ${targetScoreMode === 'auto' ? 'active' : ''}`}
+                      onClick={() => setTargetScoreMode('auto')}
+                    >
+                      <Target size={13} /> Otomatik (Kişi Sayısına Göre)
+                    </button>
+                    <button
+                      type="button"
+                      id="draw-target-custom-btn"
+                      className={`chess-mini-pill ${targetScoreMode === 'custom' ? 'active' : ''}`}
+                      onClick={() => setTargetScoreMode('custom')}
+                    >
+                      Özel Puan
+                    </button>
+                  </div>
+
+                  {targetScoreMode === 'custom' ? (
+                    <div className="draw-target-custom-row">
+                      <div className="draw-seg-row">
+                        {TARGET_SCORE_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className={`chess-mini-pill ${Number(customTargetScoreInput) === preset ? 'active' : ''}`}
+                            onClick={() => setCustomTargetScoreInput(String(preset))}
+                          >
+                            {preset}p
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        id="draw-target-score-input"
+                        type="number"
+                        inputMode="numeric"
+                        min={MIN_TARGET_SCORE}
+                        max={MAX_TARGET_SCORE}
+                        className="draw-input"
+                        placeholder="Örn: 130"
+                        value={customTargetScoreInput}
+                        onChange={(e) => setCustomTargetScoreInput(e.target.value)}
+                      />
+                    </div>
+                  ) : null}
+
+                  <div className="draw-target-preview">
+                    {(() => {
+                      const previewTarget =
+                        targetScoreMode === 'custom'
+                          ? (sanitizeTargetScore(customTargetScoreInput) ?? getAutoTargetScore(maxPlayers))
+                          : getAutoTargetScore(maxPlayers);
+                      const previewScale = getScoreScale(previewTarget, maxPlayers);
+                      if (targetScoreMode === 'auto') {
+                        return `Otomatik hedef: 2 kişi → ${getAutoTargetScore(2)}p • 4 kişi → ${getAutoTargetScore(4)}p • 6 kişi → ${getAutoTargetScore(6)}p (tahmini ~${previewScale.estimatedTurnsMin}–${previewScale.estimatedTurnsMax} tur)`;
+                      }
+                      return `${previewTarget} puan hedefi: Tahmin başına +${previewScale.minGuesserPoints}–${previewScale.maxGuesserPoints}p, çizer maks +${previewScale.maxDrawerPoints}p (tahmini ~${previewScale.estimatedTurnsMin}–${previewScale.estimatedTurnsMax} tur)`;
+                    })()}
+                  </div>
                 </div>
 
                 <label className="draw-field">
@@ -1276,7 +1402,10 @@ export function DrawGamePage({
                             <strong>{r.title}</strong>
                             <span>
                               {DRAW_CATEGORY_LABELS[r.category]} • {r.language.toUpperCase()} •{' '}
-                              {r.playerCount}/{r.maxPlayers}
+                              {r.playerCount}/{r.maxPlayers} • 🎯{' '}
+                              {r.targetScoreMode === 'auto'
+                                ? `Oto (${r.effectiveTargetScore}p)`
+                                : `${r.effectiveTargetScore}p`}
                             </span>
                           </div>
                           <button

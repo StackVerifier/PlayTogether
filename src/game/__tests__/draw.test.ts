@@ -7,7 +7,13 @@ import {
   normalizeGuessText,
   pickNextRevealIndex,
 } from '../../draw/guessMatcher';
-import { calculateDrawerIncrement, calculateGuesserPoints } from '../../draw/scoring';
+import {
+  calculateDrawerIncrement,
+  calculateGuesserPoints,
+  getAutoTargetScore,
+  getScoreScale,
+  sanitizeTargetScore,
+} from '../../draw/scoring';
 import type { DrawOp } from '../../draw/types';
 import { parseCustomWords, pickWordChoices } from '../../draw/words';
 
@@ -37,15 +43,78 @@ describe('Çiz & Tahmin engine (guessMatcher, scoring, words, canvasEngine)', ()
     expect(revealed.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('scores faster guessers higher and rewards drawer completion', () => {
-    const firstFast = calculateGuesserPoints(60_000, 60_000, 0);
-    const secondMid = calculateGuesserPoints(30_000, 60_000, 1);
-    const thirdSlow = calculateGuesserPoints(5_000, 60_000, 2);
+  it('selects balanced auto target scores by player count and sanitizes custom targets', () => {
+    expect(getAutoTargetScore(2)).toBe(100);
+    expect(getAutoTargetScore(3)).toBe(120);
+    expect(getAutoTargetScore(4)).toBe(140);
+    expect(getAutoTargetScore(6)).toBe(180);
+    expect(getAutoTargetScore(8)).toBe(200);
 
-    expect(firstFast).toBeGreaterThan(secondMid);
-    expect(secondMid).toBeGreaterThan(thirdSlow);
-    expect(calculateDrawerIncrement(1, 3)).toBe(35);
-    expect(calculateDrawerIncrement(3, 3)).toBe(70);
+    expect(sanitizeTargetScore(null)).toBeNull();
+    expect(sanitizeTargetScore('')).toBeNull();
+    expect(sanitizeTargetScore('auto')).toBeNull();
+    expect(sanitizeTargetScore(130)).toBe(130);
+    expect(sanitizeTargetScore(10)).toBe(40);
+    expect(sanitizeTargetScore(5000)).toBe(1000);
+  });
+
+  it('scales guesser and drawer gains proportionally to target score and player count', () => {
+    const scale130 = getScoreScale(130, 2);
+    const firstFast130 = calculateGuesserPoints({
+      remainingMs: 60_000,
+      totalMs: 60_000,
+      guessOrderIndex: 0,
+      targetScore: 130,
+      playerCount: 2,
+    });
+    const secondMid130 = calculateGuesserPoints({
+      remainingMs: 30_000,
+      totalMs: 60_000,
+      guessOrderIndex: 1,
+      targetScore: 130,
+      playerCount: 2,
+    });
+    const thirdSlow130 = calculateGuesserPoints({
+      remainingMs: 5_000,
+      totalMs: 60_000,
+      guessOrderIndex: 2,
+      targetScore: 130,
+      playerCount: 2,
+    });
+
+    expect(firstFast130).toBeLessThan(25);
+    expect(firstFast130).toBeGreaterThan(secondMid130);
+    expect(secondMid130).toBeGreaterThan(thirdSlow130);
+
+    // Cumulative drawer points across all guessers matches maxDrawerPoints exactly
+    let drawerTotal = 0;
+    for (let k = 1; k <= 3; k += 1) {
+      drawerTotal += calculateDrawerIncrement({
+        guessedCount: k,
+        totalGuessers: 3,
+        targetScore: 130,
+        playerCount: 4,
+      });
+    }
+    expect(drawerTotal).toBe(getScoreScale(130, 4).maxDrawerPoints);
+
+    // Higher target score scales rewards proportionally
+    const gain60 = calculateGuesserPoints({
+      remainingMs: 60_000,
+      totalMs: 60_000,
+      guessOrderIndex: 0,
+      targetScore: 60,
+      playerCount: 3,
+    });
+    const gain500 = calculateGuesserPoints({
+      remainingMs: 60_000,
+      totalMs: 60_000,
+      guessOrderIndex: 0,
+      targetScore: 500,
+      playerCount: 3,
+    });
+    expect(gain500).toBeGreaterThan(gain60 * 5);
+    expect(scale130.estimatedTurnsMin).toBeGreaterThanOrEqual(5);
   });
 
   it('generates 3 diverse choices from TR/EN banks and parses custom words', () => {
@@ -98,6 +167,8 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
       maxPlayers: 4,
     });
     expect(inviteToken).toBeTruthy();
+    expect(room.targetScoreMode).toBe('auto');
+    expect(room.effectiveTargetScore).toBe(100);
     expect(service.getRoomCount()).toBe(1);
 
     expect(() => service.joinRoom(p2, room.roomId, {})).toThrowError(/davet linki/i);
@@ -107,7 +178,13 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
 
     const joined = service.joinRoom(p2, room.roomId, { inviteToken });
     expect(joined.room.players).toHaveLength(2);
+    expect(joined.room.effectiveTargetScore).toBe(100);
 
+    // Joining a 3rd player dynamically updates auto target score in lobby
+    const joined3 = service.joinRoom(p3, room.roomId, { inviteToken });
+    expect(joined3.room.effectiveTargetScore).toBe(120);
+
+    service.leaveRoom(p3, room.roomId);
     service.leaveRoom(host, room.roomId);
     expect(service.getRoomCount()).toBe(1);
     const lastLeave = service.leaveRoom(p2, room.roomId);
@@ -115,13 +192,17 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
     expect(service.getRoomCount()).toBe(0);
   });
 
-  it('runs full pick -> draw SSE -> close guess privacy -> exact guess -> replay -> kick flow', () => {
+  it('runs full pick -> draw SSE -> scaled guess scoring -> close privacy -> replay -> kick flow', () => {
     const { room } = service.createRoom(host, {
       visibility: 'public',
       language: 'tr',
+      targetScore: 130,
       customWords: ['elma', 'armut', 'kiraz'],
       drawDurationSec: 60,
     });
+    expect(room.targetScoreMode).toBe('custom');
+    expect(room.effectiveTargetScore).toBe(130);
+
     service.joinRoom(p2, room.roomId, {});
     service.joinRoom(p3, room.roomId, {});
 
@@ -170,10 +251,12 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
     expect(closeRes.result).toBe('close');
     expect(closeRes.room.feed.some((f) => f.text === closeWord)).toBe(false);
 
-    // Exact guess awards points without spoiling word in public feed
+    // Exact guess awards scaled points for targetScore=130 (never oversized 250+!)
     const exactP2 = service.submitGuess(p2, room.roomId, chosenWord, 'cid_exact_p2_12345');
     expect(exactP2.result).toBe('exact');
-    expect(exactP2.room.players.find((p) => p.uid === p2.uid)?.score).toBeGreaterThan(100);
+    const p2Score = exactP2.room.players.find((p) => p.uid === p2.uid)?.score ?? 0;
+    expect(p2Score).toBeGreaterThanOrEqual(8);
+    expect(p2Score).toBeLessThanOrEqual(22);
     expect(
       service.getSnapshot(p3, room.roomId).room.feed.some((f) =>
         f.text.toLocaleLowerCase('tr-TR').includes(chosenWord.toLocaleLowerCase('tr-TR')),
@@ -200,5 +283,40 @@ describe('server/drawService real-time room lifecycle & anti-cheat', () => {
     expect(afterKick.players.some((p) => p.uid === p3.uid)).toBe(false);
 
     unsubP2();
+  });
+
+  it('ends the match with game-end once a player reaches the custom target score', async () => {
+    const fast = createDrawService({ pickDurationMs: 2_000, roundEndDurationMs: 20 });
+    try {
+      const { room } = fast.createRoom(host, {
+        visibility: 'public',
+        language: 'tr',
+        targetScore: 40,
+        customWords: ['elma', 'armut', 'kiraz'],
+        drawDurationSec: 60,
+      });
+      fast.joinRoom(p2, room.roomId, {});
+
+      // Play turns until p2 or host crosses 40 points
+      fast.startGame(host, room.roomId);
+      for (let i = 0; i < 12; i += 1) {
+        const snap = fast.getSnapshot(host, room.roomId).room;
+        if (snap.phase === 'game-end') break;
+        if (snap.phase === 'picking') {
+          const drawer = snap.drawerUid === host.uid ? host : p2;
+          const guesser = snap.drawerUid === host.uid ? p2 : host;
+          const picked = fast.pickWord(drawer, room.roomId, 0);
+          const word = picked.secretWord!;
+          fast.submitGuess(guesser, room.roomId, word);
+        }
+        await new Promise((r) => setTimeout(r, 35));
+      }
+
+      const finalRoom = fast.getSnapshot(host, room.roomId).room;
+      expect(finalRoom.phase).toBe('game-end');
+      expect(Math.max(...finalRoom.players.map((p) => p.score))).toBeGreaterThanOrEqual(40);
+    } finally {
+      fast.destroyAllTimers();
+    }
   });
 });

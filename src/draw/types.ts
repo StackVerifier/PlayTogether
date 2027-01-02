@@ -68,6 +68,7 @@ export interface DrawRoomSettings {
   category: DrawCategory;
   maxPlayers: number;
   roundsTotal: number;
+  targetScore: number | null;
   drawDurationSec: number;
   customWords: string[];
 }
@@ -79,6 +80,8 @@ export interface DrawRoomView {
   hostUid: string;
   phase: DrawPhase;
   settings: DrawRoomSettings;
+  effectiveTargetScore: number;
+  targetScoreMode: 'auto' | 'custom';
   players: DrawPlayer[];
   roundNumber: number;
   turnIndex: number;
@@ -104,6 +107,8 @@ export interface DrawPublicRoomSummary {
   language: Language;
   category: DrawCategory;
   roundsTotal: number;
+  effectiveTargetScore: number;
+  targetScoreMode: 'auto' | 'custom';
   updatedAt: number;
 }
 
@@ -114,6 +119,7 @@ export interface DrawCreateRoomRequest {
   category?: DrawCategory;
   maxPlayers?: number;
   roundsTotal?: number;
+  targetScore?: number | null;
   drawDurationSec?: number;
   customWords?: string[] | string;
   displayName?: string;

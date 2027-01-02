@@ -156,16 +156,22 @@
 
 .draw-hud-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
+  flex-direction: column;
+  gap: 5px;
   padding: 6px 10px;
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
   flex-shrink: 0;
+}
+
+.draw-hud-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
 }
 
 .draw-hud-left,
@@ -176,17 +182,26 @@
   flex-shrink: 0;
 }
 
-.draw-timer-pill {
+.draw-timer-pill,
+.draw-target-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 10px;
+  padding: 4px 9px;
   border-radius: 999px;
-  background: #eceaf9;
-  color: #352f7c;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.draw-timer-pill {
+  background: #eceaf9;
+  color: #352f7c;
+}
+
+.draw-target-pill {
+  background: #e3f1ec;
+  color: #1e5b4c;
 }
 
 .draw-timer-pill.is-urgent {
@@ -198,34 +213,35 @@
   display: none;
   align-items: center;
   gap: 4px;
-  min-height: 34px;
-  padding: 4px 10px;
+  min-height: 30px;
+  padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface-soft);
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
 }
 
-.draw-hud-word {
-  display: inline-flex;
-  align-items: baseline;
+.draw-hud-row-word {
+  display: flex;
+  align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
-  min-width: 0;
-  overflow: hidden;
+  width: 100%;
+  min-height: 24px;
   text-align: center;
-  flex: 1;
+  padding-top: 2px;
+  border-top: 1px dashed var(--border-subtle);
 }
 
 .draw-word-text {
   font-weight: 700;
-  font-size: 1rem;
+  font-size: clamp(0.86rem, 3.8vw, 1.06rem);
   color: var(--ink-800);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: keep-all;
 }
 
 .draw-word-text.is-masked {
@@ -838,10 +854,67 @@
   max-width: 420px;
 }
 
+/* Target-Score Controls & Progress Bars */
+.draw-target-custom-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.draw-target-preview {
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: #f3f1fd;
+  border: 1px solid #d9d4f2;
+  color: #352f7c;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.draw-target-info-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #e3f1ec;
+  color: #1e5b4c;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.draw-scale-summary {
+  font-size: 0.74rem;
+  color: var(--ink-500);
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.draw-player-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(78, 71, 168, 0.12);
+  margin-top: 3px;
+  overflow: hidden;
+}
+
+.draw-player-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6356d1, #2c9a6e);
+  transition: width 0.25s ease;
+}
+
 /* === MOBILE ZERO-SCROLL SINGLE-SCREEN ARCHITECTURE === */
 @media (max-width: 959px) {
   body.draw-room-immersive {
     overflow: hidden;
+    overscroll-behavior: none;
   }
 
   body.draw-room-immersive .navbar,
@@ -856,22 +929,30 @@
 
   .draw-immersive-shell {
     position: fixed;
-    inset: 0;
+    left: 0;
+    right: 0;
+    top: var(--draw-vv-top, 0px);
     height: var(--draw-vv-height, 100dvh);
     max-height: var(--draw-vv-height, 100dvh);
+    width: 100%;
     overflow: hidden;
     padding:
       max(6px, env(safe-area-inset-top))
-      6px
+      8px
       max(6px, env(safe-area-inset-bottom))
-      6px;
+      8px;
     gap: 6px;
     background: var(--bg-cream, #fbf9f4);
   }
 
   .draw-hud-bar {
-    min-height: 44px;
-    padding: 4px 6px;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .draw-hud-icon-btn {
+    width: 32px;
+    height: 32px;
   }
 
   .draw-hud-players-btn {
@@ -881,8 +962,10 @@
   .draw-room-grid {
     flex: 1;
     min-height: 0;
+    width: 100%;
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 6px;
   }
 
@@ -890,15 +973,28 @@
     display: none;
   }
 
+  /* Guessing mode default: compact 4:3 canvas right below HUD, feed fills remaining space */
   .draw-stage-col {
+    width: 100%;
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .draw-stage-col.is-drawing-stage {
     flex: 1;
     min-height: 0;
-    justify-content: center;
+    justify-content: space-between;
   }
 
   .draw-canvas-stage {
-    flex: 1;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    max-height: 46dvh;
     min-height: 0;
+  }
+
+  .draw-stage-col.is-drawing-stage .draw-canvas-stage {
+    flex: 1;
     max-height: 100%;
     aspect-ratio: auto;
   }
@@ -908,13 +1004,14 @@
     max-width: 100%;
     max-height: 100%;
     width: auto;
-    height: auto;
+    height: 100%;
     margin: 0 auto;
   }
 
   .draw-toolbar {
     padding: 6px;
     gap: 4px;
+    width: 100%;
   }
 
   .draw-tool-btn,
@@ -927,12 +1024,15 @@
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 
+  /* Full-width feed & input filling remaining height cleanly */
   .draw-feed-col {
+    width: 100%;
     height: auto;
-    max-height: 148px;
-    padding: 6px;
-    gap: 4px;
-    flex-shrink: 0;
+    flex: 1;
+    min-height: 112px;
+    max-height: none;
+    padding: 8px;
+    gap: 6px;
   }
 
   .draw-feed-col.is-drawer-hidden-mobile {
@@ -940,15 +1040,46 @@
   }
 
   .draw-feed-scroll {
-    max-height: 76px;
+    flex: 1;
+    min-height: 0;
+    max-height: none;
   }
 
+  /* Keyboard Open: shrink canvas proportionally so entire drawing + input stay 100% visible */
   .draw-immersive-shell.is-kb-open .draw-hud-bar {
-    min-height: 36px;
+    padding: 3px 6px;
+    gap: 2px;
+  }
+
+  .draw-immersive-shell.is-kb-open .draw-hud-row-word {
+    min-height: 20px;
+    padding-top: 1px;
+  }
+
+  .draw-immersive-shell.is-kb-open .draw-stage-col {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    justify-content: center;
+  }
+
+  .draw-immersive-shell.is-kb-open .draw-canvas-stage {
+    flex: 1;
+    min-height: 0;
+    max-height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .draw-immersive-shell.is-kb-open .draw-feed-col {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: 92px;
+    padding: 5px 6px;
+    gap: 4px;
   }
 
   .draw-immersive-shell.is-kb-open .draw-feed-scroll {
-    max-height: 48px;
+    max-height: 36px;
   }
 
   .draw-word-choice-grid {

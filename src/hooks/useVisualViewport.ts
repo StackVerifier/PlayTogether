@@ -48,12 +48,14 @@ export function useVisualViewport(): VisualViewportState {
 
     scheduleUpdate();
     window.addEventListener('resize', scheduleUpdate);
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
     window.visualViewport?.addEventListener('resize', scheduleUpdate);
     window.visualViewport?.addEventListener('scroll', scheduleUpdate);
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('scroll', scheduleUpdate);
       window.visualViewport?.removeEventListener('resize', scheduleUpdate);
       window.visualViewport?.removeEventListener('scroll', scheduleUpdate);
     };

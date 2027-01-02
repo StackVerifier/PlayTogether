@@ -17,7 +17,7 @@ const STEPS = [
     icon: MessageSquare,
     title: '2. Tahmin Et & "Çok Yaklaştın!"',
     body: 'Türkçe karakter fark etmeksizin (kopek → köpek) tahminini yaz. Doğru kelimeye çok yaklaşırsan yalnızca sana görünen özel bir uyarı alırsın.',
-    note: 'Spoiler koruması: Çizen kişi yazamaz, doğru bilenler yalnızca kendi aralarında konuşabilir.',
+    note: 'Hedef Puan: Oda hedefi seçildiğinde (veya otomatik kişi sayısına göre belirlendiğinde) tahmin ve çizim puanları hedefe orantılı ölçeklenir.',
   },
   {
     icon: Smartphone,

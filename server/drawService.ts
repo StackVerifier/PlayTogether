@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { buildMaskedHint, evaluateGuess, pickNextRevealIndex } from '../src/draw/guessMatcher';
-import { calculateDrawerIncrement, calculateGuesserPoints } from '../src/draw/scoring';
+import {
+  calculateDrawerIncrement,
+  calculateGuesserPoints,
+  getAutoTargetScore,
+  sanitizeTargetScore,
+} from '../src/draw/scoring';
 import {
   DRAW_CATEGORY_LABELS,
   DRAW_REACTIONS,
@@ -65,6 +70,7 @@ interface InternalDrawRoom {
   hostUid: string;
   phase: DrawPhase;
   settings: DrawRoomSettings;
+  effectiveTargetScore: number;
   players: DrawPlayer[];
   roundNumber: number;
   turnIndex: number;
@@ -268,6 +274,8 @@ export function createDrawService(options: DrawServiceOptions = {}) {
       hostUid: room.hostUid,
       phase: room.phase,
       settings: { ...room.settings, customWords: [...room.settings.customWords] },
+      effectiveTargetScore: room.effectiveTargetScore,
+      targetScoreMode: room.settings.targetScore === null ? 'auto' : 'custom',
       players: room.players.map((p) => ({ ...p })),
       roundNumber: room.roundNumber,
       turnIndex: room.turnIndex,
@@ -492,6 +500,21 @@ export function createDrawService(options: DrawServiceOptions = {}) {
       return;
     }
 
+    const leader = [...room.players].sort((a, b) => b.score - a.score)[0];
+    if (leader && leader.score >= room.effectiveTargetScore) {
+      room.phase = 'game-end';
+      room.drawerUid = null;
+      room.phaseEndsAt = null;
+      room.version += 1;
+      room.updatedAt = Date.now();
+      pushFeed(room, {
+        kind: 'system',
+        text: `🏆 ${leader.displayName} ${leader.score}/${room.effectiveTargetScore} puana ulaşarak oyunu kazandı!`,
+      });
+      broadcastState(room);
+      return;
+    }
+
     const nextIndex = room.turnIndex + 1;
     if (nextIndex >= room.players.length) {
       if (room.roundNumber >= room.settings.roundsTotal) {
@@ -500,10 +523,9 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         room.phaseEndsAt = null;
         room.version += 1;
         room.updatedAt = Date.now();
-        const winner = [...room.players].sort((a, b) => b.score - a.score)[0];
         pushFeed(room, {
           kind: 'system',
-          text: `Oyun bitti! Tebrikler ${winner?.displayName ?? ''}!`,
+          text: `Oyun bitti! Tebrikler ${leader?.displayName ?? ''}!`,
         });
         broadcastState(room);
         return;
@@ -542,6 +564,8 @@ export function createDrawService(options: DrawServiceOptions = {}) {
           language: room.settings.language,
           category: room.settings.category,
           roundsTotal: room.settings.roundsTotal,
+          effectiveTargetScore: room.effectiveTargetScore,
+          targetScoreMode: room.settings.targetScore === null ? 'auto' : 'custom',
           updatedAt: room.updatedAt,
         });
       }
@@ -555,7 +579,9 @@ export function createDrawService(options: DrawServiceOptions = {}) {
       const category: DrawCategory =
         body.category && VALID_CATEGORIES.has(body.category) ? body.category : 'mixed';
       const maxPlayers = Math.max(2, Math.min(8, Math.round(Number(body.maxPlayers) || 6)));
-      const roundsTotal = Math.max(1, Math.min(5, Math.round(Number(body.roundsTotal) || 3)));
+      const roundsTotal = Math.max(1, Math.min(20, Math.round(Number(body.roundsTotal) || 12)));
+      const targetScore = sanitizeTargetScore(body.targetScore);
+      const effectiveTargetScore = targetScore ?? getAutoTargetScore(2);
       const drawDurationSec =
         typeof body.drawDurationSec === 'number' && VALID_DRAW_DURATIONS.has(body.drawDurationSec)
           ? body.drawDurationSec
@@ -586,9 +612,11 @@ export function createDrawService(options: DrawServiceOptions = {}) {
           category,
           maxPlayers,
           roundsTotal,
+          targetScore,
           drawDurationSec,
           customWords,
         },
+        effectiveTargetScore,
         players: [
           {
             uid: caller.uid,
@@ -692,6 +720,9 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         hasGuessed: false,
         joinedAt: Date.now(),
       });
+      if (room.phase === 'lobby' && room.settings.targetScore === null) {
+        room.effectiveTargetScore = getAutoTargetScore(room.players.length);
+      }
       room.version += 1;
       room.updatedAt = Date.now();
       pushFeed(room, { kind: 'system', text: `${finalName} odaya katıldı.` });
@@ -773,6 +804,9 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         room.turnIndex = Math.max(0, room.turnIndex - 1);
       }
 
+      if (room.phase === 'lobby' && room.settings.targetScore === null) {
+        room.effectiveTargetScore = getAutoTargetScore(Math.max(2, room.players.length));
+      }
       pushFeed(room, { kind: 'system', text: `${removed.displayName} odadan ayrıldı.` });
       room.version += 1;
       room.updatedAt = Date.now();
@@ -849,6 +883,9 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         throw makeRoomError(409, 'INVALID_PHASE', 'Oyun zaten devam ediyor.');
       }
 
+      if (room.settings.targetScore === null) {
+        room.effectiveTargetScore = getAutoTargetScore(room.players.length);
+      }
       room.roundNumber = 1;
       room.turnIndex = 0;
       room.usedWords.clear();
@@ -987,7 +1024,13 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         const totalMs = room.settings.drawDurationSec * 1000;
         const remainingMs = Math.max(0, (room.phaseEndsAt ?? now) - now);
         const alreadyGuessedCount = room.players.filter((p) => p.hasGuessed).length;
-        const guessPoints = calculateGuesserPoints(remainingMs, totalMs, alreadyGuessedCount);
+        const guessPoints = calculateGuesserPoints({
+          remainingMs,
+          totalMs,
+          guessOrderIndex: alreadyGuessedCount,
+          targetScore: room.effectiveTargetScore,
+          playerCount: room.players.length,
+        });
 
         player.hasGuessed = true;
         player.guessedAt = now;
@@ -998,7 +1041,12 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         const newGuessedCount = alreadyGuessedCount + 1;
         const drawer = room.players.find((p) => p.uid === room.drawerUid);
         if (drawer) {
-          const drawerInc = calculateDrawerIncrement(newGuessedCount, totalGuessers);
+          const drawerInc = calculateDrawerIncrement({
+            guessedCount: newGuessedCount,
+            totalGuessers,
+            targetScore: room.effectiveTargetScore,
+            playerCount: room.players.length,
+          });
           drawer.roundScore += drawerInc;
           drawer.score += drawerInc;
         }
@@ -1013,8 +1061,14 @@ export function createDrawService(options: DrawServiceOptions = {}) {
         room.version += 1;
         room.updatedAt = now;
 
+        const reachedTarget = room.players.some((p) => p.score >= room.effectiveTargetScore);
         if (newGuessedCount >= totalGuessers) {
-          enterRoundEnd(room, `Herkes doğru bildi! Kelime: "${room.secretWord}"`);
+          enterRoundEnd(
+            room,
+            reachedTarget
+              ? `Hedef puana ulaşıldı! Kelime: "${room.secretWord}"`
+              : `Herkes doğru bildi! Kelime: "${room.secretWord}"`,
+          );
         } else {
           broadcastState(room);
         }
