@@ -4,6 +4,7 @@ import {
   computeCountdownProgress,
   computePerimeterDashOffset,
   getCountdownStage,
+  getPointOnPerimeter,
 } from '../../lib/countdownFrame';
 
 describe('countdownFrame pure helpers', () => {
@@ -90,6 +91,59 @@ describe('countdownFrame pure helpers', () => {
       expect(d.endsWith(`H ${cx}`)).toBe(true);
       expect(d).not.toContain('NaN');
       expect((d.match(/A /g) ?? []).length).toBe(4);
+    }
+  });
+
+  it('computes exact perimeter coordinates for the leading orb across corners and viewports', () => {
+    // Square viewport: 0/1 -> top center, 0.25 -> right center, 0.5 -> bottom center, 0.75 -> left center
+    const sqW = 400;
+    const sqH = 400;
+    const sqInset = 6;
+    const sqRadius = 18;
+
+    const p0 = getPointOnPerimeter(sqW, sqH, sqInset, sqRadius, 0);
+    const p1 = getPointOnPerimeter(sqW, sqH, sqInset, sqRadius, 1);
+    const p25 = getPointOnPerimeter(sqW, sqH, sqInset, sqRadius, 0.25);
+    const p50 = getPointOnPerimeter(sqW, sqH, sqInset, sqRadius, 0.5);
+    const p75 = getPointOnPerimeter(sqW, sqH, sqInset, sqRadius, 0.75);
+
+    expect(p0.x).toBeCloseTo(200, 1);
+    expect(p0.y).toBeCloseTo(sqInset, 1);
+    expect(p1.x).toBeCloseTo(200, 1);
+    expect(p1.y).toBeCloseTo(sqInset, 1);
+
+    expect(p25.x).toBeCloseTo(sqW - sqInset, 1);
+    expect(p25.y).toBeCloseTo(200, 1);
+
+    expect(p50.x).toBeCloseTo(200, 1);
+    expect(p50.y).toBeCloseTo(sqH - sqInset, 1);
+
+    expect(p75.x).toBeCloseTo(sqInset, 1);
+    expect(p75.y).toBeCloseTo(200, 1);
+
+    // Mobile & keyboard-open viewports: all fractions remain bounded and finite
+    const viewports: Array<[number, number, number, number]> = [
+      [390, 844, 4.5, 14],
+      [390, 460, 4.5, 14],
+      [1440, 900, 6, 18],
+    ];
+    for (const [w, h, inset, r] of viewports) {
+      const top0 = getPointOnPerimeter(w, h, inset, r, 0);
+      const bot50 = getPointOnPerimeter(w, h, inset, r, 0.5);
+      expect(top0.x).toBeCloseTo(w / 2, 1);
+      expect(top0.y).toBeCloseTo(inset, 1);
+      expect(bot50.x).toBeCloseTo(w / 2, 1);
+      expect(bot50.y).toBeCloseTo(h - inset, 1);
+
+      for (let i = 0; i <= 10; i += 1) {
+        const pt = getPointOnPerimeter(w, h, inset, r, i / 10);
+        expect(Number.isFinite(pt.x)).toBe(true);
+        expect(Number.isFinite(pt.y)).toBe(true);
+        expect(pt.x).toBeGreaterThanOrEqual(inset - 0.01);
+        expect(pt.x).toBeLessThanOrEqual(w - inset + 0.01);
+        expect(pt.y).toBeGreaterThanOrEqual(inset - 0.01);
+        expect(pt.y).toBeLessThanOrEqual(h - inset + 0.01);
+      }
     }
   });
 });

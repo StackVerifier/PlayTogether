@@ -1,9 +1,10 @@
-/* Full-screen non-blocking countdown frame for Web & Mobile */
+/* Full-screen PlayTogether signature countdown bar (non-blocking, Web & Mobile) */
 .screen-countdown-frame {
   --countdown-color: #2c7d6a;
-  --countdown-glow: rgba(44, 125, 106, 0.2);
+  --countdown-accent: #6b63c2;
+  --countdown-glow: rgba(78, 71, 168, 0.24);
   --countdown-vignette-opacity: 0;
-  --countdown-stroke: 6px;
+  --countdown-stroke: 8px;
 
   position: fixed;
   left: 0;
@@ -14,7 +15,7 @@
   touch-action: none;
   overflow: hidden;
   box-sizing: border-box;
-  opacity: 0.94;
+  opacity: 0.96;
   transition: opacity 0.25s ease;
 }
 
@@ -23,30 +24,33 @@
 }
 
 .screen-countdown-frame.is-passive {
-  opacity: 0.68;
+  opacity: 0.72;
 }
 
 .screen-countdown-frame.is-calm {
   --countdown-color: #2c7d6a;
-  --countdown-glow: rgba(44, 125, 106, 0.18);
+  --countdown-accent: #6b63c2;
+  --countdown-glow: rgba(66, 119, 161, 0.24);
   --countdown-vignette-opacity: 0;
 }
 
 .screen-countdown-frame.is-warning {
-  --countdown-color: #c4842c;
-  --countdown-glow: rgba(196, 132, 44, 0.26);
-  --countdown-vignette-opacity: 0.45;
+  --countdown-color: #d1852a;
+  --countdown-accent: #e0a73b;
+  --countdown-glow: rgba(209, 133, 42, 0.3);
+  --countdown-vignette-opacity: 0.4;
 }
 
 .screen-countdown-frame.is-urgent {
-  --countdown-color: #be4e5d;
-  --countdown-glow: rgba(190, 78, 93, 0.36);
-  --countdown-vignette-opacity: 0.9;
+  --countdown-color: #d64550;
+  --countdown-accent: #ef7b6a;
+  --countdown-glow: rgba(214, 69, 80, 0.38);
+  --countdown-vignette-opacity: 0.85;
   animation: screenCountdownUrgent 1.15s ease-in-out infinite;
 }
 
 .screen-countdown-frame.is-passive.is-urgent {
-  --countdown-vignette-opacity: 0.5;
+  --countdown-vignette-opacity: 0.48;
 }
 
 .screen-countdown-vignette {
@@ -63,30 +67,123 @@
   height: 100%;
 }
 
-.screen-countdown-track {
+/* Tactile warm recessed channel */
+.screen-countdown-bezel {
   fill: none;
-  stroke: rgba(31, 41, 55, 0.08);
-  stroke-width: var(--countdown-stroke);
+  stroke: rgba(253, 251, 247, 0.92);
+  stroke-width: calc(var(--countdown-stroke) + 4px);
+  stroke-linejoin: round;
 }
 
+.screen-countdown-groove {
+  fill: none;
+  stroke: rgba(31, 41, 55, 0.14);
+  stroke-width: var(--countdown-stroke);
+  stroke-linejoin: round;
+}
+
+.screen-countdown-ticks {
+  fill: none;
+  stroke: rgba(253, 251, 247, 0.55);
+  stroke-width: calc(var(--countdown-stroke) - 4px);
+  stroke-dasharray: 2 23;
+  stroke-linecap: round;
+  opacity: 0.65;
+}
+
+/* 3-layer synchronized energy bar */
 .screen-countdown-progress {
   fill: none;
-  stroke: var(--countdown-color);
   stroke-width: var(--countdown-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;
   filter: drop-shadow(0 0 4px var(--countdown-glow));
-  transition: stroke 0.3s ease, filter 0.3s ease;
+  transition: filter 0.3s ease;
   will-change: stroke-dashoffset;
+}
+
+.screen-countdown-stripe {
+  fill: rgba(253, 251, 247, 0.34);
+  animation: screenCountdownSheen 1.8s linear infinite;
+}
+
+.screen-countdown-sheen {
+  fill: none;
+  stroke-width: calc(var(--countdown-stroke) - 1px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+  will-change: stroke-dashoffset;
+}
+
+.screen-countdown-gloss {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.42);
+  stroke-width: 1.8px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  will-change: stroke-dashoffset;
+}
+
+/* 12-o'clock start/end diamond jewel */
+.screen-countdown-anchor {
+  fill: #fdfbf7;
+  stroke: var(--countdown-accent);
+  stroke-width: 1.8px;
+  filter: drop-shadow(0 1px 2px rgba(31, 41, 55, 0.25));
+}
+
+/* Moving glowing orb on the retreating tip */
+.screen-countdown-head {
+  transition: opacity 0.2s ease;
+  will-change: transform;
+}
+
+.screen-countdown-head-halo {
+  fill: var(--countdown-glow);
+  animation: screenCountdownHeadPulse 1.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.screen-countdown-head-ring {
+  fill: var(--countdown-color);
+  stroke: #fdfbf7;
+  stroke-width: 1.6px;
+}
+
+.screen-countdown-head-core {
+  fill: #fdfbf7;
 }
 
 @media (max-width: 767px) {
   .screen-countdown-frame {
-    --countdown-stroke: 5px;
+    --countdown-stroke: 6px;
   }
 
   .screen-countdown-vignette {
     box-shadow: inset 0 0 18px 3px var(--countdown-glow);
+  }
+}
+
+@keyframes screenCountdownSheen {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(18px);
+  }
+}
+
+@keyframes screenCountdownHeadPulse {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
   }
 }
 
@@ -96,12 +193,14 @@
     filter: brightness(1);
   }
   50% {
-    filter: brightness(1.08);
+    filter: brightness(1.09);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen-countdown-frame.is-urgent {
+  .screen-countdown-frame.is-urgent,
+  .screen-countdown-stripe,
+  .screen-countdown-head-halo {
     animation: none;
   }
 }
