@@ -1,4 +1,4 @@
-import { BookA, CircleDot, Crown, Grid3x3 } from 'lucide-react';
+import { BookA, CircleDot, Crown, Grid3x3, Palette } from 'lucide-react';
 import type { GameIconKey } from '../data/games';
 
 interface GameIconProps {
@@ -10,6 +10,7 @@ interface GameIconProps {
 
 const ICON_COMPONENTS = {
   word: BookA,
+  draw: Palette,
   chess: Crown,
   connect4: CircleDot,
   sudoku: Grid3x3,

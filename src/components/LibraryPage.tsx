@@ -133,6 +133,7 @@ export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps)
                         if (game.id === 'sudoku') onNavigate('sudoku');
                         else if (game.id === 'connect4') onNavigate('connect4');
                         else if (game.id === 'chess') onNavigate('chess');
+                        else if (game.id === 'draw-guess') onNavigate('draw');
                         else onNavigate('rooms');
                       }}
                     >

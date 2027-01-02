@@ -10,6 +10,7 @@ import './styles/rooms.css';
 import './styles/sudoku.css';
 import './styles/connect4.css';
 import './styles/chess.css';
+import './styles/draw.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

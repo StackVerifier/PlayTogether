@@ -31,8 +31,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
                 <span className="hero-title-accent">Eğlen!</span>
               </h1>
               <p className="hero-subtitle">
-                Göz yormayan, sade ve erişilebilir oyun platformu. Kelime Oyunu, Satranç, 4 Taş ve
-                bölümlü Sudoku ile hemen oynamaya başla.
+                Göz yormayan, sade ve erişilebilir oyun platformu. Kelime Oyunu, Çiz &amp; Tahmin,
+                Satranç, 4 Taş ve bölümlü Sudoku ile hemen oynamaya başla.
               </p>
 
               <div className="hero-cta-row">
@@ -94,6 +94,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       if (game.id === 'sudoku') onNavigate('sudoku');
                       else if (game.id === 'connect4') onNavigate('connect4');
                       else if (game.id === 'chess') onNavigate('chess');
+                      else if (game.id === 'draw-guess') onNavigate('draw');
                       else onNavigate('rooms');
                     }}
                   >

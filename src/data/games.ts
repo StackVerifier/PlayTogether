@@ -1,5 +1,5 @@
-export type GameCategory = 'Tümü' | 'Kelime' | 'Strateji' | 'Bulmaca';
-export type GameIconKey = 'word' | 'chess' | 'connect4' | 'sudoku';
+export type GameCategory = 'Tümü' | 'Kelime' | 'Çizim' | 'Strateji' | 'Bulmaca';
+export type GameIconKey = 'word' | 'draw' | 'chess' | 'connect4' | 'sudoku';
 
 export interface GameCatalogItem {
   id: string;
@@ -16,7 +16,7 @@ export interface GameCatalogItem {
   playable: boolean;
 }
 
-export const GAME_CATEGORIES: GameCategory[] = ['Tümü', 'Kelime', 'Strateji', 'Bulmaca'];
+export const GAME_CATEGORIES: GameCategory[] = ['Tümü', 'Kelime', 'Çizim', 'Strateji', 'Bulmaca'];
 
 export const GAME_CATALOG: GameCatalogItem[] = [
   {
@@ -32,6 +32,21 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     icon: 'word',
     iconBg: '#E3F1EC',
     iconColor: '#1E5B4C',
+    playable: true,
+  },
+  {
+    id: 'draw-guess',
+    title: 'Çiz & Tahmin',
+    category: 'Çizim',
+    tagline: 'Çiz, tahmin et, yarış!',
+    description:
+      'Gartic tarzı gerçek zamanlı çizim oyunu. Türkçe karakter toleranslı tahmin, kova/geri al araçları, özel kelime paketi ve tek ekran mobil deneyim.',
+    players: '2–8 Oyuncu • Canlı & Pratik',
+    languages: 'Türkçe & English',
+    image: '/images/card_draw.jpg',
+    icon: 'draw',
+    iconBg: '#FDF0E4',
+    iconColor: '#B55B24',
     playable: true,
   },
   {

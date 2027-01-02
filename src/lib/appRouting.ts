@@ -1,4 +1,4 @@
-export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game' | 'sudoku' | 'connect4' | 'chess';
+export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game' | 'sudoku' | 'connect4' | 'chess' | 'draw';
 
 export const ACTIVE_ROOM_STORAGE_KEY = 'playtogether_active_room';
 
@@ -29,6 +29,10 @@ export function routeToUrl(route: AppRoute, activeRoomId?: string | null): strin
       return '/connect4';
     case 'chess':
       return '/chess';
+    case 'draw': {
+      const cleanId = activeRoomId?.trim();
+      return cleanId ? `/draw?room=${encodeURIComponent(cleanId)}` : '/draw';
+    }
     case 'word-game': {
       const cleanId = activeRoomId?.trim();
       return cleanId ? `/?room=${encodeURIComponent(cleanId)}` : '/rooms';
@@ -49,7 +53,17 @@ export function parseInitialRouteState(
   stored: StoredActiveRoom | null,
 ): InitialRouteState {
   const params = new URLSearchParams(search);
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   const roomId = params.get('room')?.trim();
+
+  if (normalizedPath === '/draw') {
+    const queryInvite = params.get('invite')?.trim() || null;
+    return {
+      route: 'draw',
+      initialInvite: roomId ? { roomId, inviteToken: queryInvite } : null,
+    };
+  }
+
   if (roomId) {
     const queryInvite = params.get('invite')?.trim() || null;
     const storedInvite = stored && stored.roomId === roomId ? stored.inviteToken : null;
@@ -62,7 +76,6 @@ export function parseInitialRouteState(
     };
   }
 
-  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
   if (normalizedPath === '/sudoku') {
     return { route: 'sudoku', initialInvite: null };
   }

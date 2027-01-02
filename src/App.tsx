@@ -7,6 +7,7 @@ import { LibraryPage } from './components/LibraryPage';
 import { Navbar, type AppRoute } from './components/Navbar';
 import { ChessPage } from './components/chess/ChessPage';
 import { Connect4Page } from './components/connect4/Connect4Page';
+import { DrawGamePage } from './components/draw/DrawGamePage';
 import { RoomLobby } from './components/rooms/RoomLobby';
 import { SudokuPage } from './components/sudoku/SudokuPage';
 import { WordGamePage } from './components/word-game/WordGamePage';
@@ -190,6 +191,17 @@ export function App() {
           )}
           {route === 'chess' && (
             <ChessPage
+              onExitToLibrary={() => handleNavigate('library')}
+              onExitToHome={() => handleNavigate('home')}
+            />
+          )}
+          {route === 'draw' && (
+            <DrawGamePage
+              initialInvite={initialInvite}
+              onClearInitialInvite={() => {
+                setInitialInvite(null);
+                window.history.replaceState({}, '', routeToUrl('draw'));
+              }}
               onExitToLibrary={() => handleNavigate('library')}
               onExitToHome={() => handleNavigate('home')}
             />

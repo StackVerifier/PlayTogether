@@ -17,6 +17,7 @@ import {
   isGuestToken,
   verifyGuestToken,
 } from './guestAuth';
+import { createDrawService } from './drawService';
 import { createRateLimiter } from './rateLimit';
 import {
   createRoomService,
@@ -231,6 +232,7 @@ function createFirestoreRepo(tx?: Transaction): RoomRepository {
 }
 
 const roomService = createRoomService(createFirestoreRepo());
+const drawService = createDrawService();
 
 const limiters = {
   guestSession: createRateLimiter({ windowMs: 60_000, maxRequests: 30 }),
@@ -239,6 +241,9 @@ const limiters = {
   join: createRateLimiter({ windowMs: 60_000, maxRequests: 20 }),
   action: createRateLimiter({ windowMs: 60_000, maxRequests: 60 }),
   messages: createRateLimiter({ windowMs: 60_000, maxRequests: 30 }),
+  drawStroke: createRateLimiter({ windowMs: 60_000, maxRequests: 360 }),
+  drawGuess: createRateLimiter({ windowMs: 60_000, maxRequests: 45 }),
+  drawReaction: createRateLimiter({ windowMs: 60_000, maxRequests: 30 }),
 };
 
 interface AuthedRequest extends Request {
@@ -643,6 +648,233 @@ app.post(
         req.body?.clientMessageId,
       );
       res.status(201).json({ message });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+// === Real-Time Draw & Guess (Çiz & Tahmin) API + SSE ===
+app.get(
+  '/api/draw/rooms/public',
+  makeRateLimitMiddleware(limiters.publicList),
+  (_req: Request, res: Response) => {
+    res.json({ rooms: drawService.listPublicRooms() });
+  },
+);
+
+app.post(
+  '/api/draw/rooms',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.create),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const result = drawService.createRoom(req.caller!, req.body ?? {});
+      res.status(201).json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/draw/rooms/:roomId/join',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.join),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const result = drawService.joinRoom(req.caller!, roomId, req.body ?? {});
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post('/api/draw/rooms/:roomId/leave', requireAuth, (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    res.json(drawService.leaveRoom(req.caller!, roomId));
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.post('/api/draw/rooms/:roomId/close', requireAuth, (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    res.json(drawService.closeRoom(req.caller!, roomId));
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.post('/api/draw/rooms/:roomId/kick', requireAuth, (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    const targetUid = typeof req.body?.targetUid === 'string' ? req.body.targetUid.trim() : '';
+    const room = drawService.kickPlayer(req.caller!, roomId, targetUid);
+    res.json({ room });
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.get('/api/draw/rooms/:roomId/snapshot', requireAuth, (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    res.json(drawService.getSnapshot(req.caller!, roomId));
+  } catch (err) {
+    handleApiError(res, err);
+  }
+});
+
+app.get('/api/draw/rooms/:roomId/stream', requireAuth, (req: AuthedRequest, res: Response) => {
+  try {
+    const roomId = requireValidRoomId(req.params.roomId);
+    // Validate membership before flushing SSE headers
+    drawService.getSnapshot(req.caller!, roomId);
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    res.write(': connected\n\n');
+
+    let closed = false;
+    let pingTimer: NodeJS.Timeout | null = null;
+    let unsubscribe: (() => void) | null = null;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      unsubscribe?.();
+      unsubscribe = null;
+    };
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (event === 'room-deleted') {
+        cleanup();
+        if (!res.writableEnded) res.end();
+      }
+    };
+
+    req.on('close', cleanup);
+    res.on('error', cleanup);
+
+    unsubscribe = drawService.subscribe(req.caller!, roomId, sendEvent);
+
+    pingTimer = setInterval(() => {
+      if (closed || res.writableEnded) return;
+      res.write(': ping\n\n');
+    }, 15_000);
+  } catch (err) {
+    if (!res.headersSent) {
+      handleApiError(res, err);
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+app.post(
+  '/api/draw/rooms/:roomId/start',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.action),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const room = drawService.startGame(req.caller!, roomId);
+      res.json({ room });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/draw/rooms/:roomId/restart',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.action),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const room = drawService.restartGame(req.caller!, roomId);
+      res.json({ room });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/draw/rooms/:roomId/pick',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.action),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const choiceIndex = Number(req.body?.choiceIndex);
+      const room = drawService.pickWord(req.caller!, roomId, choiceIndex);
+      res.json({ room });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/draw/rooms/:roomId/stroke',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.drawStroke),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const result = drawService.pushDrawOps(req.caller!, roomId, req.body?.ops);
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/draw/rooms/:roomId/guess',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.drawGuess),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const result = drawService.submitGuess(
+        req.caller!,
+        roomId,
+        req.body?.text,
+        req.body?.clientMessageId,
+      );
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  },
+);
+
+app.post(
+  '/api/draw/rooms/:roomId/reaction',
+  requireAuth,
+  makeRateLimitMiddleware(limiters.drawReaction),
+  (req: AuthedRequest, res: Response) => {
+    try {
+      const roomId = requireValidRoomId(req.params.roomId);
+      const reaction = drawService.sendReaction(req.caller!, roomId, req.body?.emoji);
+      res.json({ reaction });
     } catch (err) {
       handleApiError(res, err);
     }
