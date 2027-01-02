@@ -132,6 +132,7 @@ export function LibraryPage({ initialQuery = '', onNavigate }: LibraryPageProps)
                       onClick={() => {
                         if (game.id === 'sudoku') onNavigate('sudoku');
                         else if (game.id === 'connect4') onNavigate('connect4');
+                        else if (game.id === 'chess') onNavigate('chess');
                         else onNavigate('rooms');
                       }}
                     >

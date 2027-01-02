@@ -1,4 +1,4 @@
-export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game' | 'sudoku' | 'connect4';
+export type AppRoute = 'home' | 'library' | 'rooms' | 'word-game' | 'sudoku' | 'connect4' | 'chess';
 
 export const ACTIVE_ROOM_STORAGE_KEY = 'playtogether_active_room';
 
@@ -27,6 +27,8 @@ export function routeToUrl(route: AppRoute, activeRoomId?: string | null): strin
       return '/sudoku';
     case 'connect4':
       return '/connect4';
+    case 'chess':
+      return '/chess';
     case 'word-game': {
       const cleanId = activeRoomId?.trim();
       return cleanId ? `/?room=${encodeURIComponent(cleanId)}` : '/rooms';
@@ -66,6 +68,9 @@ export function parseInitialRouteState(
   }
   if (normalizedPath === '/connect4') {
     return { route: 'connect4', initialInvite: null };
+  }
+  if (normalizedPath === '/chess') {
+    return { route: 'chess', initialInvite: null };
   }
   if (normalizedPath === '/library') {
     return { route: 'library', initialInvite: null };

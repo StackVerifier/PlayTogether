@@ -76,7 +76,7 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           <button
             id="nav-library-btn"
             type="button"
-            className={`nav-link ${route === 'library' || route === 'sudoku' || route === 'connect4' ? 'active' : ''}`}
+            className={`nav-link ${route === 'library' || route === 'sudoku' || route === 'connect4' || route === 'chess' ? 'active' : ''}`}
             onClick={() => handleLink('library')}
           >
             Oyun Kütüphanesi
@@ -198,7 +198,7 @@ export function Navbar({ route, onNavigate }: NavbarProps) {
           </button>
           <button
             type="button"
-            className={`nav-link ${route === 'library' ? 'active' : ''}`}
+            className={`nav-link ${route === 'library' || route === 'sudoku' || route === 'connect4' || route === 'chess' ? 'active' : ''}`}
             onClick={() => handleLink('library')}
           >
             Oyun Kütüphanesi

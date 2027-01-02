@@ -5,6 +5,7 @@ import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
 import { LibraryPage } from './components/LibraryPage';
 import { Navbar, type AppRoute } from './components/Navbar';
+import { ChessPage } from './components/chess/ChessPage';
 import { Connect4Page } from './components/connect4/Connect4Page';
 import { RoomLobby } from './components/rooms/RoomLobby';
 import { SudokuPage } from './components/sudoku/SudokuPage';
@@ -183,6 +184,12 @@ export function App() {
           )}
           {route === 'connect4' && (
             <Connect4Page
+              onExitToLibrary={() => handleNavigate('library')}
+              onExitToHome={() => handleNavigate('home')}
+            />
+          )}
+          {route === 'chess' && (
+            <ChessPage
               onExitToLibrary={() => handleNavigate('library')}
               onExitToHome={() => handleNavigate('home')}
             />

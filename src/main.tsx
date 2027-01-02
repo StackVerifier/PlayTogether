@@ -9,6 +9,7 @@ import './styles/word-game.css';
 import './styles/rooms.css';
 import './styles/sudoku.css';
 import './styles/connect4.css';
+import './styles/chess.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

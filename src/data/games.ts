@@ -40,13 +40,13 @@ export const GAME_CATALOG: GameCatalogItem[] = [
     category: 'Strateji',
     tagline: 'Zekanı konuştur!',
     description:
-      'Klasik tahta stratejisi. Açılışlarını planla, rakibinin hamlelerini öngör ve şah mat ile galibiyete ulaş.',
-    players: '2 Oyuncu',
+      'FIDE kurallarına tam uyumlu klasik satranç. 4 seviyeli yapay zekâ, aynı cihazda 2 oyuncu, rok/terfi/geçerken alma ve 8 taktik bulmaca.',
+    players: '1–2 Oyuncu • YZ & Bulmaca',
     image: '/images/card_chess.jpg',
     icon: 'chess',
     iconBg: '#ECEAF9',
     iconColor: '#352F7C',
-    playable: false,
+    playable: true,
   },
   {
     id: 'connect4',
